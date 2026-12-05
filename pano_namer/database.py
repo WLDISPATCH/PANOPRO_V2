@@ -82,6 +82,7 @@ CREATE TABLE IF NOT EXISTS photos (
     capture_ts TEXT,
     gps_lat REAL,
     gps_lon REAL,
+    gps_alt_asl REAL,
     projected_x REAL,
     projected_y REAL,
     matched_area_id INTEGER REFERENCES areas(id),
@@ -657,6 +658,12 @@ def _migrate_overlay_display_name(conn: sqlite3.Connection) -> None:
         )
 
 
+def _migrate_photo_altitude_asl(conn: sqlite3.Connection) -> None:
+    columns = _table_columns(conn, "photos")
+    if "gps_alt_asl" not in columns:
+        conn.execute("ALTER TABLE photos ADD COLUMN gps_alt_asl REAL")
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("20260508_0001_area_display_colors", _migrate_area_display_colors),
     ("20260508_0002_rename_run_rollback_columns", _migrate_rename_run_rollback_columns),
@@ -676,6 +683,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("20260704_0013_purge_orphaned_photo_rows", _migrate_purge_orphaned_photo_rows),
     ("20260704_0014_overlay_tiles", _migrate_overlay_tiles),
     ("20260715_0015_overlay_sync_uid", _migrate_overlay_sync_uid),
+    ("20261205_0016_photo_altitude_asl", _migrate_photo_altitude_asl),
 )
 
 
