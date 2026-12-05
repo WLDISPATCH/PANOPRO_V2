@@ -225,6 +225,7 @@ class PhotoResponse(BaseModel):
     capture_ts: str | None
     gps_lat: float | None
     gps_lon: float | None
+    gps_alt_asl: float | None = None
     projected_x: float | None
     projected_y: float | None
     matched_area_id: int | None
