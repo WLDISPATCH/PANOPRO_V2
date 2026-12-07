@@ -2,6 +2,10 @@
 
 A local, browser-based GIS overlay viewer for DJI Matrice 4 spherical panoramas. Phase 2 adds local DEM terrain heights, KMZ and shapefile imports, partial GPano images, and JPG exports with settings sidecars.
 
+## Pano Pro integration
+
+The **Pano Overlays** tab mounts this viewer into the Pano Pro page on first use and keeps it mounted when switching tabs. From this directory, run `npm.cmd ci` and `npm.cmd run build:panopro` to write the JavaScript, CSS, DEM worker and sample project into `../pano_namer/static/pano-overlays/`. Commit the rebuilt bundle with source changes.
+
 ## Run locally
 
 Install Node.js 22 and npm, then run these commands from the project folder.

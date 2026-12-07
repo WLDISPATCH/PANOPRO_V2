@@ -1,11 +1,20 @@
 param(
     [switch]$Installer,
-    [switch]$SkipZip
+    [switch]$SkipZip,
+    [switch]$BuildOverlays
 )
 
 $ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $PSScriptRoot
+if ($BuildOverlays) {
+    & (Join-Path $PSScriptRoot "build_pano_overlays.ps1")
+}
+$bundle = Join-Path $projectRoot "pano_namer\static\pano-overlays\pano-overlay.js"
+if (-not (Test-Path -LiteralPath $bundle -PathType Leaf)) {
+    throw "Pano Overlays bundle missing: $bundle. Rerun with -BuildOverlays."
+}
+
 # Resolve Python without depending on any one machine's install path:
 # explicit override first, then the py launcher, then python.exe on PATH.
 $pyLauncher = & py -3 -c "import sys; print(sys.executable)" 2>$null

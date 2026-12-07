@@ -17,6 +17,12 @@ Windows-first, web-ready app for importing DJI 360 photos, matching them to DXF-
 - Batch rename planning using `YYMMDD_AREA_sequence`
 - FastAPI service layer and PySide6 desktop host
 
+## Pano Overlays section
+
+Open **Pano Overlays** in the top bar to project local GIS layers onto a DJI panorama and export an annotated JPG with its JSON sidecar. Processing runs entirely in the browser. Switching tabs keeps the current panorama open. In the desktop app, exports go to Downloads.
+
+The source lives in `pano_overlays/`. To rebuild the bundled section, run `.\scripts\build_pano_overlays.ps1` from the repository root with Node.js 22 installed. Desktop installs use the committed bundle.
+
 ## Quick Install (New Machine)
 
 For setting up a fresh computer, use the one-click installer instead of the
