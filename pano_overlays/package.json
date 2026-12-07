@@ -1,0 +1,27 @@
+{
+  "name": "pano-overlay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "preview": "vite preview --host 127.0.0.1",
+    "sample": "node scripts/sample.mjs"
+  },
+  "dependencies": {
+    "@photo-sphere-viewer/core": "5.13.4",
+    "@photo-sphere-viewer/markers-plugin": "5.13.4",
+    "@tmcw/togeojson": "^7.1.0",
+    "exifr": "^7.1.3",
+    "fflate": "^0.8.3",
+    "geotiff": "^2.1.3",
+    "proj4": "^2.19.0",
+    "shpjs": "^6.2.0"
+  },
+  "devDependencies": {
+    "typescript": "~5.8.3",
+    "vite": "^6.4.0",
+    "vitest": "^3.2.0"
+  }
+}
