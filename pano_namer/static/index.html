@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/static/vendor/psv/markers/index.css">
   <link rel="stylesheet" href="/static/vendor/psv/compass/index.css">
   <link rel="stylesheet" href="/static/styles.css?v=2.9.4">
+  <link rel="stylesheet" href="/static/app-switcher.css?v=2.9.4">
   <script type="importmap">
   {
     "imports": {
@@ -22,6 +23,15 @@
   </script>
 </head>
 <body>
+  <header class="app-switcher">
+    <div role="tablist" aria-label="Applications">
+      <button type="button" id="app-switcher-panopro" role="tab" data-app="panopro"
+              aria-controls="app-panopro" aria-selected="true">Pano Pro</button>
+      <button type="button" id="app-switcher-pano-overlays" role="tab" data-app="pano-overlays"
+              aria-controls="app-pano-overlays" aria-selected="false" tabindex="-1">Pano Overlays</button>
+    </div>
+  </header>
+  <div id="app-panopro" class="app-section" role="tabpanel" aria-labelledby="app-switcher-panopro">
   <div class="shell">
     <aside class="sidebar" aria-label="Primary navigation">
       <div class="sidebar-brand">
@@ -682,9 +692,14 @@
     </div>
   </div>
 
+  </div>
+  <div id="app-pano-overlays" class="app-section pano-overlays-host" role="tabpanel"
+       aria-labelledby="app-switcher-pano-overlays" hidden></div>
+
   <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <script src="/static/vendor/leaflet/leaflet.js"></script>
   <script type="module" src="/static/viewer360.js?v=2.9.4"></script>
   <script src="/static/app.js?v=2.9.4"></script>
+  <script type="module" src="/static/app-switcher.js?v=2.9.4"></script>
 </body>
 </html>
