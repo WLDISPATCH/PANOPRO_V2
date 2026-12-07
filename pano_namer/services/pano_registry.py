@@ -11,6 +11,7 @@ Requires this table in the same Supabase project as used_pano_names:
       original_name text not null,
       gps_lat double precision,
       gps_lon double precision,
+      gps_alt_asl double precision,  -- metres above sea level
       capture_ts timestamptz,
       is_panorama boolean default true,
       final_name text,
@@ -19,6 +20,9 @@ Requires this table in the same Supabase project as used_pano_names:
     );
     create index pano_registry_original_name_idx
       on pano_registry (original_name);
+
+Existing projects add the altitude column with
+docs/supabase_pano_registry_altitude.sql.
 """
 
 from __future__ import annotations
@@ -164,18 +168,37 @@ def is_registered_duplicate(
     return False
 
 
+# Columns added to pano_registry after the original table. A Supabase project
+# that hasn't run the matching SQL yet rejects inserts that include them.
+_OPTIONAL_COLUMNS = ("gps_alt_asl",)
+
+
+def _missing_optional_column(status: int, body: bytes) -> bool:
+    if status != 400:
+        return False
+    text = (body or b"").decode("utf-8", errors="ignore")
+    return any(f"'{column}'" in text for column in _OPTIONAL_COLUMNS)
+
+
 def register_panos(
     settings: SharedNamingSettings, rows: list[dict[str, Any]]
 ) -> None:
     """Insert exported panos into the registry."""
     if not rows:
         return
-    status, _body = _request(
-        "POST",
-        _registry_url(settings),
-        _headers(settings, {"Prefer": "return=minimal"}),
-        json.dumps(rows).encode("utf-8"),
+    headers = _headers(settings, {"Prefer": "return=minimal"})
+    status, body = _request(
+        "POST", _registry_url(settings), headers, json.dumps(rows).encode("utf-8")
     )
+    if _missing_optional_column(status, body):
+        # Keep exports working until the altitude column is added in Supabase.
+        trimmed = [
+            {key: value for key, value in row.items() if key not in _OPTIONAL_COLUMNS}
+            for row in rows
+        ]
+        status, body = _request(
+            "POST", _registry_url(settings), headers, json.dumps(trimmed).encode("utf-8")
+        )
     if status not in {200, 201, 204}:
         raise SharedNamingUnavailableError(
             f"Supabase registry insert failed with HTTP {status}. "
@@ -190,11 +213,13 @@ def registry_row_for_photo(
     capture_ts: str | None,
     final_name: str | None,
     computer_name: str,
+    gps_alt_asl: float | None = None,
 ) -> dict[str, Any]:
     return {
         "original_name": original_name,
         "gps_lat": gps_lat,
         "gps_lon": gps_lon,
+        "gps_alt_asl": gps_alt_asl,
         "capture_ts": capture_ts,
         "is_panorama": True,
         "final_name": final_name,

@@ -176,6 +176,7 @@ def row_to_photo(row: sqlite3.Row) -> dict[str, Any]:
         "capture_ts": row["capture_ts"],
         "gps_lat": row["gps_lat"],
         "gps_lon": row["gps_lon"],
+        "gps_alt_asl": row["gps_alt_asl"] if "gps_alt_asl" in row.keys() else None,
         "projected_x": row["projected_x"],
         "projected_y": row["projected_y"],
         "matched_area_id": row["matched_area_id"],
@@ -1067,10 +1068,10 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                     """
                     INSERT INTO photos (
                         project_id, batch_id, photo_batch_id, original_path, capture_ts, gps_lat, gps_lon,
-                        projected_x, projected_y, matched_area_id, match_mode, proposed_filename,
+                        gps_alt_asl, projected_x, projected_y, matched_area_id, match_mode, proposed_filename,
                         applied, content_hash, error, created_at, updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 0, ?, ?, ?, ?)
                     """,
                     (
                         project_id,
@@ -1080,6 +1081,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         meta["capture_ts"],
                         meta["gps_lat"],
                         meta["gps_lon"],
+                        meta.get("gps_alt_asl"),
                         None,
                         None,
                         None,

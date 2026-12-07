@@ -383,8 +383,8 @@ def register_smart_routes(
         with db.connect() as conn:
             to_register = conn.execute(
                 """
-                SELECT id, smart_original_name, gps_lat, gps_lon, capture_ts,
-                       proposed_filename
+                SELECT id, smart_original_name, gps_lat, gps_lon, gps_alt_asl,
+                       capture_ts, proposed_filename
                 FROM photos
                 WHERE project_id = ? AND applied = 1
                   AND smart_original_name IS NOT NULL
@@ -398,6 +398,7 @@ def register_smart_routes(
                     original_name=row["smart_original_name"],
                     gps_lat=row["gps_lat"],
                     gps_lon=row["gps_lon"],
+                    gps_alt_asl=row["gps_alt_asl"],
                     capture_ts=row["capture_ts"],
                     final_name=row["proposed_filename"],
                     computer_name=computer_name,
