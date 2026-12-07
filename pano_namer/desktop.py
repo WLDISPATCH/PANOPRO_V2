@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 
 from pano_namer import __version__
+from pano_namer.config import default_data_dir
+from pano_namer.desktop_downloads import download_filename
 from pano_namer.main import create_app
 
 _DESKTOP_STATE_FILE = Path.home() / ".pano_namer_desktop_state.json"
@@ -314,10 +316,29 @@ def ensure_std_streams() -> None:
             setattr(sys, name, devnull)
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def bind_desktop_socket(profile_dir: Path) -> socket.socket:
+    """Reserve a stable localhost origin for this profile's browser storage."""
+    profile_dir.mkdir(parents=True, exist_ok=True)
+    port_file = profile_dir / "port"
+    try:
+        port = int(port_file.read_text(encoding="ascii"))
+    except FileNotFoundError:
+        port = 0
+
+    sock = socket.socket()
+    try:
+        if os.name == "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+        if not port:
+            with port_file.open("x", encoding="ascii") as stream:
+                stream.write(str(sock.getsockname()[1]))
+        return sock
+    except BaseException:
+        sock.close()
+        raise
 
 
 def wait_for_server(port: int, timeout: float = 30.0) -> bool:
@@ -336,10 +357,11 @@ def wait_for_server(port: int, timeout: float = 30.0) -> bool:
     return False
 
 
-def start_server(port: int) -> None:
+def start_server(sock: socket.socket) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(uvicorn.Config(create_app(), log_level="warning"))
+    server.run(sockets=[sock])
 
 
 def _load_last_picker_dir(state_file: Path = _DESKTOP_STATE_FILE) -> Path | None:
@@ -402,10 +424,11 @@ def main() -> int:
         except OSError:
             pass
 
-    from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
+    from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtGui import QDesktopServices
-    from PySide6.QtWebEngineCore import QWebEngineSettings
+    from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from shiboken6 import delete
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
@@ -495,29 +518,45 @@ def main() -> int:
                 return
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
-    port = free_port()
-    server_thread = threading.Thread(target=start_server, args=(port,), daemon=True)
-    server_thread.start()
-    wait_for_server(port)
-
     # Qt recommends sharing GL contexts when QtWebEngine is used; without it
     # WebEngine can hit context conflicts on some drivers. Must be set before
     # the QApplication is created.
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
     app = QApplication(sys.argv)
+    profile_dir = default_data_dir() / "webengine"
+    try:
+        sock = bind_desktop_socket(profile_dir)
+    except (OSError, ValueError, OverflowError) as error:
+        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server. Close any other PANO PRO window and retry.\n{error}")
+        return 1
+    port = sock.getsockname()[1]
+    threading.Thread(target=start_server, args=(sock,), daemon=True).start()
+    if not wait_for_server(port):
+        QMessageBox.critical(None, "PANO PRO", "The desktop server did not start.")
+        return 1
+
     view = QWebEngineView()
-    channel = QWebChannel(view.page())
+    profile = view.page().profile()
+    named_profile = None
+    if profile.isOffTheRecord():
+        named_profile = QWebEngineProfile("PanoPro", app)
+        named_profile.setPersistentStoragePath(str(profile_dir / "storage"))
+        named_profile.setCachePath(str(profile_dir / "cache"))
+        profile = named_profile
+        view.setPage(QWebEnginePage(profile, view))
+    page = view.page()
+    channel = QWebChannel(page)
     bridge = DesktopBridge()
     channel.registerObject("desktopBridge", bridge)
-    view.page().setWebChannel(channel)
+    page.setWebChannel(channel)
 
     # HTML5 Fullscreen API support. QtWebEngine ignores element.requestFullscreen()
     # unless the setting is enabled AND the page's fullScreenRequested signal is
     # accepted, so the 360 viewer's "Full Screen" button did nothing in the
     # desktop app (it worked in a plain browser). Accept the request and drive
     # the window in/out of fullscreen to match. toggleOn() is true when entering.
-    view.page().settings().setAttribute(
+    page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )
 
@@ -528,13 +567,61 @@ def main() -> int:
         else:
             view.showNormal()
 
-    view.page().fullScreenRequested.connect(_handle_fullscreen_request)
+    page.fullScreenRequested.connect(_handle_fullscreen_request)
 
-    view.setWindowTitle(f"PANO PRO v{__version__}")
+    title = f"PANO PRO v{__version__}"
+    view.setWindowTitle(title)
+    title_timer = QTimer(view)
+    title_timer.setSingleShot(True)
+    title_timer.timeout.connect(lambda: view.setWindowTitle(title))
+    pending: set[Path] = set()
+
+    def notify(text: str) -> None:
+        view.setWindowTitle(f"{title} - {text}")
+        title_timer.start(6000)
+
+    def download_requested(request: QWebEngineDownloadRequest) -> None:
+        location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+        directory = Path(location) if location else Path.home() / "Downloads"
+
+        def unavailable(name: str) -> bool:
+            path = directory / name
+            return path in pending or path.exists()
+
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            name = download_filename(request.suggestedFileName(), unavailable)
+        except OSError as error:
+            request.cancel()
+            notify(f"Download failed: {error}")
+            return
+        path = directory / name
+        pending.add(path)
+        request.setDownloadDirectory(str(directory))
+        request.setDownloadFileName(name)
+
+        def finished() -> None:
+            pending.discard(path)
+            if request.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+                notify(f"Saved {path}")
+            elif request.state() == QWebEngineDownloadRequest.DownloadState.DownloadInterrupted:
+                notify(f"Download failed: {request.interruptReasonString()}")
+            request.deleteLater()
+
+        request.isFinishedChanged.connect(finished)
+        request.accept()
+
+    profile.downloadRequested.connect(download_requested)
     view.resize(1440, 960)
     view.load(QUrl(f"http://127.0.0.1:{port}/"))
     view.show()
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        # The view owns the page. Flush the disk profile after its page is gone.
+        delete(view)
+        if named_profile is not None:
+            delete(named_profile)
 
 
 if __name__ == "__main__":

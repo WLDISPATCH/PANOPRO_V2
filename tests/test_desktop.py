@@ -8,10 +8,12 @@ from pano_namer.desktop import (
     _load_last_picker_dir,
     _save_last_picker_dir,
     _selection_directory,
+    bind_desktop_socket,
     configure_webengine,
     mark_render_clean_exit,
     resolve_render_mode,
 )
+from pano_namer.desktop_downloads import download_filename
 
 
 def test_save_and_load_last_picker_dir(tmp_path):
@@ -40,6 +42,25 @@ def test_selection_directory_uses_first_selected_file_parent(tmp_path):
     assert _selection_directory([str(file_path)]) == folder
     assert _selection_directory([str(folder)]) == folder
     assert _selection_directory([]) is None
+
+
+@pytest.mark.parametrize(("suggested", "taken", "expected"), [
+    ("survey.jpg", (), "survey.jpg"),
+    ("survey.jpg", ("survey.jpg", "survey (1).jpg"), "survey (2).jpg"),
+    ("survey.settings.json", ("survey.settings.json",), "survey.settings (1).json"),
+    ("survey", ("survey",), "survey (1)"),
+    (r"..\folder\survey.jpg", (), "survey.jpg"),
+    ("", (), "download"),
+])
+def test_download_filename(suggested, taken, expected):
+    assert download_filename(suggested, taken.__contains__) == expected
+
+
+def test_desktop_port_survives_relaunch(tmp_path):
+    with bind_desktop_socket(tmp_path) as first:
+        address = first.getsockname()
+    with bind_desktop_socket(tmp_path) as second:
+        assert second.getsockname() == address
 
 
 @pytest.fixture()
