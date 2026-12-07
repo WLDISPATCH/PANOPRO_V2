@@ -3,11 +3,11 @@ import { registerGrid, resolveHeight, sampler, type DemRequest, type Grid } from
 import { checkLrfDatum, resolveGround } from './geo/ground';
 import type { Metadata } from './metadata';
 
-const field = (id: string) => document.getElementById(id) as HTMLInputElement;
 const numeric = (value?: string) => value?.trim() ? Number(value) : NaN;
-const number = (id: string) => numeric(field(id).value);
 
-export function setupGround(cameraPosition: () => [number, number] | undefined, change: () => void) {
+export function setupGround(root: HTMLElement, cameraPosition: () => [number, number] | undefined, change: () => void) {
+  const field = (id: string) => root.querySelector<HTMLInputElement>('#po-' + id)!;
+  const number = (id: string) => numeric(field(id).value);
   let file: File | undefined;
   let read: ReturnType<typeof sampler> | undefined;
   let loaded: Omit<DemRequest, 'file' | 'gridFile'> & { crs: string } | undefined;
@@ -137,36 +137,41 @@ export function setupGround(cameraPosition: () => [number, number] | undefined, 
         datumDifference: datum?.datumDifference ?? null },
     };
   }
-  return { refresh, state };
-}
-
-export function showGroundDiagnostics(state: ReturnType<ReturnType<typeof setupGround>['state']>, fallback: number,
-    hidden = 0, clipped = 0) {
-  const meters = (n?: number) => n === undefined ? 'Unavailable' : n.toFixed(2) + ' m';
-  const source = state.cameraElevationSource;
-  const rows = [
-    ['A · Aircraft ASL' + (source ? ' (' + source + ')' : ''), meters(state.elevation)],
-    [state.settings.groundMode === 'flat' ? 'B · Ground (flat reference)' : 'B · Ground ASL (DEM under aircraft)',
-      meters(state.groundUnderCamera)],
-    ['C · Height above ground (A − B)', meters(state.agl)],
-    ['Flat fallback points', String(fallback)],
-  ];
-  if (state.datum) rows.push(
-    ['DEM at LRF target', meters(state.datum.demAtLrfTarget)],
-    ['DJI LRF target elevation', meters(state.datum.djiLrfTargetElevation)],
-    ['Difference', meters(state.datum.datumDifference)],
-  );
-  const nodes = rows.flatMap(([label, value]) => {
-    const dt = document.createElement('dt'), dd = document.createElement('dd');
-    dt.textContent = label;
-    dd.textContent = value;
-    return [dt, dd];
-  });
-  if (state.settings.groundMode === 'dem') {
-    const radiusStatus = document.createElement('dt');
-    radiusStatus.style.gridColumn = '1 / -1';
-    radiusStatus.textContent = 'Hidden beyond radius: ' + hidden + ' features (' + clipped + ' partly)';
-    nodes.push(radiusStatus);
+  function showDiagnostics(result: ReturnType<typeof state>, fallback: number,
+      hidden = 0, clipped = 0) {
+    const meters = (n?: number) => n === undefined ? 'Unavailable' : n.toFixed(2) + ' m';
+    const source = result.cameraElevationSource;
+    const rows = [
+      ['A · Aircraft ASL' + (source ? ' (' + source + ')' : ''), meters(result.elevation)],
+      [result.settings.groundMode === 'flat' ? 'B · Ground (flat reference)' : 'B · Ground ASL (DEM under aircraft)',
+        meters(result.groundUnderCamera)],
+      ['C · Height above ground (A − B)', meters(result.agl)],
+      ['Flat fallback points', String(fallback)],
+    ];
+    if (result.datum) rows.push(
+      ['DEM at LRF target', meters(result.datum.demAtLrfTarget)],
+      ['DJI LRF target elevation', meters(result.datum.djiLrfTargetElevation)],
+      ['Difference', meters(result.datum.datumDifference)],
+    );
+    const nodes = rows.flatMap(([label, value]) => {
+      const dt = document.createElement('dt'), dd = document.createElement('dd');
+      dt.textContent = label;
+      dd.textContent = value;
+      return [dt, dd];
+    });
+    if (result.settings.groundMode === 'dem') {
+      const radiusStatus = document.createElement('dt');
+      radiusStatus.style.gridColumn = '1 / -1';
+      radiusStatus.textContent = 'Hidden beyond radius: ' + hidden + ' features (' + clipped + ' partly)';
+      nodes.push(radiusStatus);
+    }
+    field('ground-diagnostics').replaceChildren(...nodes);
   }
-  field('ground-diagnostics').replaceChildren(...nodes);
+
+  function dispose() {
+    ++version;
+    clearTimeout(timer);
+    worker?.terminate();
+  }
+  return { refresh, state, showDiagnostics, dispose };
 }
