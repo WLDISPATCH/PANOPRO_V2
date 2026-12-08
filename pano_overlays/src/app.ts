@@ -6,6 +6,7 @@ import { details, readMetadata, type Metadata } from './metadata';
 import { limitFeature, markers, overlayLabel, project, renderFlat, trace, type Overlay } from './render';
 import { gpanoHeading, imageCrop, type Crop } from './geo/pano';
 import { setupGround } from './ground';
+import { waitForImage } from './imageLoad';
 import { originalExif, writePanoramaJpeg } from './jpeg';
 import { buildExportSettings, checkExportSize, exportStem } from './exportSettings';
 
@@ -260,7 +261,7 @@ export function mountPanoOverlay(root: HTMLElement): { unmount(): void } {
     if (ticket !== loadTicket) return;
     const next = new Image();
     next.src = url;
-    await next.decode();
+    await waitForImage(next);
     if (ticket !== loadTicket) return;
     if (image?.src.startsWith('blob:')) releaseUrl(image.src);
     image = next;
