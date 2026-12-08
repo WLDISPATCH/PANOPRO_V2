@@ -34,6 +34,7 @@ class NoCacheStaticFiles(StaticFiles):
         return response
 
 from pano_namer.api.routes.areas import register_area_routes
+from pano_namer.api.routes.gis_layers import register_gis_layer_routes
 from pano_namer.api.routes.overlays import register_overlay_routes, row_to_overlay
 from pano_namer.api.routes.projects import register_project_routes
 from pano_namer.api.routes.settings import register_settings_routes
@@ -943,6 +944,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
     register_project_routes(app, cfg, db, storage)
     register_area_routes(app, db, storage)
     register_overlay_routes(app, cfg, db, storage)
+    register_gis_layer_routes(app, db, storage)
     register_settings_routes(app, db, storage)
     site_insight_settings = SiteInsightSettings.from_env()
     register_site_insight_routes(app, site_insight_settings)
@@ -1885,6 +1887,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 "proposed_filename": row["proposed_filename"],
                 "applied": bool(row["applied"]),
                 "error": row["error"],
+                # Pano Overlay tab: Smart-imported panos, staged vs exported.
+                "is_smart": row["smart_original_name"] is not None,
+                "upload_status": row["upload_status"],
             }
             for row in photo_rows
         ]

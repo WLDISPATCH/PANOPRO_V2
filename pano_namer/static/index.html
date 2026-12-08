@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="/static/vendor/psv/core/index.css">
   <link rel="stylesheet" href="/static/vendor/psv/markers/index.css">
   <link rel="stylesheet" href="/static/vendor/psv/compass/index.css">
-  <link rel="stylesheet" href="/static/styles.css?v=2.9.4">
+  <link rel="stylesheet" href="/static/styles.css?v=2.10.0">
   <script type="importmap">
   {
     "imports": {
@@ -38,6 +38,7 @@
         <button class="tab active" data-tab="setup" type="button">Setup</button>
         <button class="tab" data-tab="process" type="button">Process</button>
         <button class="tab" data-tab="review" type="button">Review</button>
+        <button class="tab" data-tab="pano-overlay" type="button">Pano Overlay</button>
         <button class="tab" data-tab="completed" type="button">Completed</button>
         <button class="tab" data-tab="system" type="button">System</button>
       </nav>
@@ -360,6 +361,94 @@
 
       </section>
 
+      <!-- ================= PANO OVERLAY ================= -->
+      <section class="panel pano-overlay-panel" data-panel="pano-overlay">
+        <div class="panel-head">
+          <div>
+            <p class="eyebrow">Pano Overlay</p>
+            <h2>Pano Overlay</h2>
+            <p>Pick the panos that get GIS overlays. Staged panos and earlier Smart Exports both show here &mdash; filter by date to find older ones.</p>
+          </div>
+        </div>
+
+        <div class="status-strip" aria-label="Pano Overlay summary">
+          <span class="status-chip"><b id="po-staged-count">0</b> Staged</span>
+          <span class="status-chip"><b id="po-exported-count">0</b> Exported</span>
+          <span class="status-chip"><b id="po-selected-count">0</b> Selected</span>
+          <span class="status-chip"><b id="po-layer-count">0</b> GIS layers</span>
+        </div>
+
+        <div class="map-command-bar po-command-bar" aria-label="Pano Overlay controls">
+          <div class="map-command-group">
+            <span>Panos</span>
+            <label class="toggle-chip">
+              <input id="po-show-exported-toggle" type="checkbox" checked>
+              <span>Show exported panos</span>
+            </label>
+            <label class="toggle-chip">
+              <input id="po-gis-labels-toggle" type="checkbox" checked>
+              <span>GIS labels</span>
+            </label>
+          </div>
+          <div class="map-command-group">
+            <span>Date</span>
+            <label class="toggle-chip">
+              <input id="po-recent-toggle" type="checkbox" checked>
+              <span>Last 7 days only</span>
+            </label>
+            <label class="map-date-field">
+              <span>From</span>
+              <input id="po-date-from" type="date">
+            </label>
+            <label class="map-date-field">
+              <span>To</span>
+              <input id="po-date-to" type="date">
+            </label>
+            <button id="po-date-clear" class="secondary" type="button">Clear dates</button>
+          </div>
+          <div class="map-command-group">
+            <span>Select</span>
+            <button id="po-select-visible-button" class="secondary" type="button">Select visible</button>
+            <button id="po-clear-selection-button" class="secondary" type="button">Clear</button>
+            <button id="po-reset-view-button" class="secondary" type="button">Reset View</button>
+          </div>
+        </div>
+
+        <div class="map-workspace">
+          <div class="map-stage">
+            <div id="po-map-canvas" class="map-canvas">
+              <div id="po-leaflet-map" class="leaflet-host"></div>
+              <div id="po-map-state" class="map-state-overlay" hidden></div>
+            </div>
+            <div class="map-legend" aria-label="Pano Overlay legend">
+              <span><i class="legend-dot po-staged"></i>Staged pano</span>
+              <span><i class="legend-dot processed"></i>Exported pano</span>
+              <span><i class="legend-ring po-selected"></i>Selected</span>
+              <span><i class="legend-swatch po-gis"></i>GIS layer</span>
+              <span class="po-legend-hint">Click to select &middot; Shift+drag to box-select</span>
+            </div>
+          </div>
+          <aside class="map-detail po-sidebar" aria-label="GIS layers and selection">
+            <section class="po-card">
+              <div class="po-card-head">
+                <h3>GIS Layers</h3>
+                <button id="po-add-layer-button" type="button">Add GIS Layer</button>
+              </div>
+              <p class="po-help">KML, KMZ, zipped shapefile, GeoJSON or DXF. Turn whole layers or single pieces on and off &mdash; what's on is what gets drawn onto panos.</p>
+              <div id="po-layer-list" class="po-layer-list"></div>
+            </section>
+            <section class="po-card">
+              <div class="po-card-head">
+                <h3>Selected Panos</h3>
+                <span id="po-selected-badge" class="badge">0</span>
+              </div>
+              <div id="po-selection-list" class="po-selection-list"></div>
+              <p class="po-help">Overlay preview and export are being added next.</p>
+            </section>
+          </aside>
+        </div>
+      </section>
+
       <!-- ================= COMPLETED ================= -->
       <section class="panel" data-panel="completed">
         <div class="panel-head">
@@ -622,6 +711,7 @@
   </div>
 
   <input id="area-file-input" type="file" accept=".dxf,.kml" hidden>
+  <input id="gis-file-input" type="file" accept=".kml,.kmz,.zip,.geojson,.json,.dxf" multiple hidden>
   <input id="overlay-file-input" type="file" accept="application/pdf,.pdf,image/png,.png,image/jpeg,.jpg,.jpeg" multiple hidden>
   <input id="photo-file-input" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple hidden>
   <input id="photo-folder-input" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" multiple webkitdirectory directory hidden>
@@ -684,7 +774,8 @@
 
   <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <script src="/static/vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="/static/viewer360.js?v=2.9.4"></script>
-  <script src="/static/app.js?v=2.9.4"></script>
+  <script type="module" src="/static/viewer360.js?v=2.10.0"></script>
+  <script src="/static/app.js?v=2.10.0"></script>
+  <script src="/static/pano_overlay.js?v=2.10.0"></script>
 </body>
 </html>

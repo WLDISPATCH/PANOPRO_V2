@@ -676,6 +676,8 @@ function setTab(tabName) {
   if (route.expand) {
     setProcessSection(route.expand, true);
   }
+  // Separate modules (pano_overlay.js) react to tab changes through this.
+  document.dispatchEvent(new CustomEvent("panopro:tab", { detail: { tab: route.tab } }));
 }
 
 function maybeRefreshMapForTab(tabName) {
@@ -1030,6 +1032,7 @@ async function refreshMapData(projectId = state.currentProjectId) {
     if (state.currentProjectId === projectId && state.mapDataRequestKey === requestKey) {
       state.mapDataLoading = false;
       renderMap();
+      document.dispatchEvent(new CustomEvent("panopro:mapdata", { detail: { projectId } }));
     }
   }
 }
@@ -2520,13 +2523,20 @@ function syncOverlayLayer(leaf) {
     leaf.overlayLayer = null;
   }
   if (!usable) return;
+  leaf.overlayLayer = createOverlayRasterLayer(overlay).addTo(leaf.map);
+  leaf.overlayLayer.bringToBack();
+}
+
+// The map background raster for an overlay. Shared by the Review map and the
+// Pano Overlay tab so both show the same site context.
+function createOverlayRasterLayer(overlay) {
   const [ox1, oy1, ox2, oy2] = overlay.bounds;
   const overlayBounds = L.latLngBounds([oy1, ox1], [oy2, ox2]);
   if (overlay.tile_url) {
     // Tile pyramid (PMTiles-backed): the GPU only holds visible tiles,
     // which avoids the oversized-texture compositor corruption that a
     // single full-resolution imageOverlay causes in the desktop shell.
-    leaf.overlayLayer = L.tileLayer(overlay.tile_url, {
+    return L.tileLayer(overlay.tile_url, {
       bounds: overlayBounds,
       minNativeZoom: overlay.tile_min_zoom,
       maxNativeZoom: overlay.tile_max_zoom,
@@ -2535,13 +2545,9 @@ function syncOverlayLayer(leaf) {
       tileSize: 256,
       opacity: 0.72,
       updateWhenZooming: false,
-    }).addTo(leaf.map);
-  } else {
-    leaf.overlayLayer = L.imageOverlay(overlay.image_url, overlayBounds, {
-      opacity: 0.72,
-    }).addTo(leaf.map);
+    });
   }
-  leaf.overlayLayer.bringToBack();
+  return L.imageOverlay(overlay.image_url, overlayBounds, { opacity: 0.72 });
 }
 
 function syncLeafletLayers(leaf) {

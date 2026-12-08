@@ -57,6 +57,38 @@ CREATE TABLE IF NOT EXISTS areas (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS gis_layers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    source_format TEXT NOT NULL,
+    original_path TEXT NOT NULL,
+    managed_path TEXT NOT NULL,
+    source_crs TEXT NOT NULL,
+    crs_assumed INTEGER NOT NULL DEFAULT 0,
+    display_color TEXT NOT NULL,
+    visible INTEGER NOT NULL DEFAULT 1,
+    bbox_json TEXT,
+    skipped_count INTEGER NOT NULL DEFAULT 0,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gis_features (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    layer_id INTEGER NOT NULL REFERENCES gis_layers(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    group_name TEXT,
+    name TEXT,
+    kind TEXT NOT NULL,
+    geometry_json TEXT NOT NULL,
+    properties_json TEXT,
+    visible INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_gis_features_layer ON gis_features(layer_id, position);
+
 CREATE TABLE IF NOT EXISTS photo_batches (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -664,6 +696,50 @@ def _migrate_photo_altitude_asl(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE photos ADD COLUMN gps_alt_asl REAL")
 
 
+def _migrate_gis_layers(conn: sqlite3.Connection) -> None:
+    # SCHEMA already creates these on startup; the migration records the
+    # version and keeps older databases explicit about when they appeared.
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gis_layers (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            source_format TEXT NOT NULL,
+            original_path TEXT NOT NULL,
+            managed_path TEXT NOT NULL,
+            source_crs TEXT NOT NULL,
+            crs_assumed INTEGER NOT NULL DEFAULT 0,
+            display_color TEXT NOT NULL,
+            visible INTEGER NOT NULL DEFAULT 1,
+            bbox_json TEXT,
+            skipped_count INTEGER NOT NULL DEFAULT 0,
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS gis_features (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            layer_id INTEGER NOT NULL REFERENCES gis_layers(id) ON DELETE CASCADE,
+            position INTEGER NOT NULL,
+            group_name TEXT,
+            name TEXT,
+            kind TEXT NOT NULL,
+            geometry_json TEXT NOT NULL,
+            properties_json TEXT,
+            visible INTEGER NOT NULL DEFAULT 1
+        )
+        """
+    )
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_gis_features_layer ON gis_features(layer_id, position)"
+    )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("20260508_0001_area_display_colors", _migrate_area_display_colors),
     ("20260508_0002_rename_run_rollback_columns", _migrate_rename_run_rollback_columns),
@@ -684,6 +760,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("20260704_0014_overlay_tiles", _migrate_overlay_tiles),
     ("20260715_0015_overlay_sync_uid", _migrate_overlay_sync_uid),
     ("20261205_0016_photo_altitude_asl", _migrate_photo_altitude_asl),
+    ("20261208_0017_gis_layers", _migrate_gis_layers),
 )
 
 

@@ -470,6 +470,11 @@ def main() -> int:
                     "Select Georeferenced Overlay",
                     "Overlay Files (*.pdf *.png *.jpg *.jpeg)",
                 )
+            elif kind == "gis":
+                files = self._open_files(
+                    "Select GIS Layer Files",
+                    "GIS Files (*.kml *.kmz *.shp *.zip *.geojson *.json *.dxf)",
+                )
             elif kind == "photos":
                 files = self._open_files(
                     "Select Photos",
