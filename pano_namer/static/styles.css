@@ -2798,7 +2798,9 @@ body.smart-mode .mode-toggle-pill {
   font-weight: 600;
 }
 
-body.smart-mode .tab:not([data-tab="review"]) {
+/* Smart Mode shows Smart View plus Pano Overlay. Smart View stays the start
+   screen (applyUiMode opens it); the overlay tab is only ever chosen. */
+body.smart-mode .tab:not([data-tab="review"]):not([data-tab="pano-overlay"]) {
   display: none;
 }
 
@@ -2807,6 +2809,12 @@ body.smart-mode .tab:not([data-tab="review"]) {
    is hidden; labels-on / current-panos-only are forced in applyUiMode(). */
 body.smart-mode .map-command-bar {
   display: none;
+}
+
+/* ...except on Pano Overlay, where the date filter is how older exported
+   panos are found. */
+body.smart-mode .pano-overlay-panel .po-command-bar {
+  display: flex;
 }
 
 .smart-actionbar {
@@ -2990,4 +2998,298 @@ details.settings-collapse > summary:hover {
 
 @keyframes smart-spin {
   to { transform: rotate(360deg); }
+}
+
+/* ===== Pano Overlay tab ===== */
+.pano-overlay-panel .map-workspace {
+  min-height: 0;
+}
+
+.po-sidebar {
+  width: 330px;
+  min-width: 330px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.po-card + .po-card {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+
+.po-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.po-card-head h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.po-card-head button {
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+.po-help,
+.po-empty {
+  margin: 4px 0 8px;
+  color: var(--muted);
+  font-size: 0.76rem;
+  line-height: 1.4;
+}
+
+.po-error {
+  color: #a33a3a;
+}
+
+.po-warning {
+  margin: 4px 0;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(232, 163, 61, 0.14);
+  color: #8a5a12;
+  font-size: 0.74rem;
+}
+
+.po-layer-list,
+.po-selection-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.po-layer {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: var(--panel);
+}
+
+.po-layer.is-hidden {
+  opacity: 0.62;
+}
+
+.po-layer-row,
+.po-group-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.po-layer-row input[type="color"] {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+
+.po-expander {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.po-layer-name {
+  font-weight: 600;
+}
+
+.po-caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--muted);
+}
+
+.po-layer-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.po-layer-actions {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.po-layer-actions button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.po-layer-actions button:hover {
+  text-decoration: underline;
+}
+
+.po-layer-actions .danger-link {
+  color: #b23b3b;
+}
+
+.po-layer-body {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.po-group-row .po-expander {
+  font-size: 0.8rem;
+}
+
+.po-count {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.po-feature-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 2px 0 4px 22px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.po-feature-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.po-feature-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.po-kind {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 8px;
+  border: 1.5px solid var(--muted);
+}
+
+.po-kind-line { height: 0; border-width: 1.5px 0 0; }
+.po-kind-point { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+.po-kind-polygon { border-radius: 2px; }
+.po-kind-text { border: 0; height: auto; width: 12px; }
+.po-kind-text::before { content: "T"; font-size: 0.7rem; font-weight: 700; color: var(--muted); }
+
+.po-selection-list {
+  gap: 4px;
+  max-height: 34vh;
+  overflow-y: auto;
+}
+
+.po-selection-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+}
+
+.po-selection-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.po-selection-date {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.po-remove {
+  padding: 0 6px;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.po-remove:hover {
+  color: #b23b3b;
+}
+
+.legend-dot.po-staged { background: #e8a33d; }
+
+.legend-ring.po-selected {
+  border: 2px solid #b8db66;
+}
+
+.legend-swatch.po-gis {
+  border-radius: 2px;
+  background: none;
+  border: 2px solid #ffd400;
+}
+
+.po-legend-hint {
+  margin-left: auto;
+  font-style: italic;
+}
+
+/* GIS labels sit on aerial imagery: dark halo keeps any layer colour legible. */
+.po-gis-label {
+  background: none;
+  border: 0;
+}
+
+.po-gis-label span {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-shadow:
+    0 0 3px rgba(0, 0, 0, 0.9),
+    0 0 6px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }

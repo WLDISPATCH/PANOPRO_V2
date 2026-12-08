@@ -191,6 +191,51 @@ class OverlayResponse(BaseModel):
     updated_at: str
 
 
+class GisLayerCreate(BaseModel):
+    source_path: str
+    name: str | None = None
+
+
+class GisLayerUpdate(BaseModel):
+    name: str | None = None
+    display_color: str | None = None
+    visible: bool | None = None
+
+
+class GisFeatureVisibilityUpdate(BaseModel):
+    # None means every feature in the layer.
+    feature_ids: list[int] | None = None
+    visible: bool
+
+
+class GisFeatureResponse(BaseModel):
+    id: int
+    position: int
+    group: str | None
+    name: str | None
+    kind: str
+    visible: bool
+    geometry: dict[str, Any]
+
+
+class GisLayerResponse(BaseModel):
+    id: int
+    project_id: int
+    name: str
+    source_format: str
+    original_path: str
+    source_crs: str
+    crs_assumed: bool
+    display_color: str
+    visible: bool
+    bbox: list[float] | None
+    feature_count: int
+    skipped_count: int
+    created_at: str
+    updated_at: str
+    features: list[GisFeatureResponse]
+
+
 class PhotoImportRequest(BaseModel):
     paths: list[str] = Field(default_factory=list)
 
