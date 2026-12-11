@@ -4,6 +4,7 @@ import errno
 import json
 import os
 import random
+import re
 import socket
 import sqlite3
 import subprocess
@@ -699,29 +700,67 @@ def main() -> int:
         window.setWindowTitle(f"{title} - {text}")
         title_timer.start(6000)
 
+    last_saved = None
+    reveal = window.file_menu.addAction("Show last saved file", lambda: bridge.openPath(str(last_saved), "reveal"))
+    reveal.setEnabled(False)
+    previous_export = None
+    choosing_image = None
+    deferred_json = None
+
     def download_requested(request: QWebEngineDownloadRequest) -> None:
-        location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
-        directory = Path(location) if location else Path.home() / "Downloads"
-
-        def unavailable(name: str) -> bool:
-            path = directory / name
-            return path in pending or path.exists()
-
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-            name = download_filename(request.suggestedFileName(), unavailable)
-        except OSError as error:
+        nonlocal previous_export, choosing_image, deferred_json
+        suggested = Path(request.suggestedFileName()).name
+        name = Path(suggested)
+        if (choosing_image and name.suffix.lower() == ".json" and name.stem == choosing_image[0]
+                and time.monotonic() - choosing_image[1] <= 3):
+            # A native file dialog runs a nested event loop. Qt requires a decision
+            # before returning from this signal, so replay the sidecar after Save As.
+            deferred_json = (request.url(), suggested)
             request.cancel()
-            notify(f"Download failed: {error}")
             return
-        path = directory / name
+        paired = (previous_export is not None and name.suffix.lower() == ".json"
+                  and name.stem == previous_export[0] and time.monotonic() - previous_export[1] <= 3)
+        if paired:
+            first = previous_export[2]
+            previous_export = None
+            if first is None:
+                request.cancel()
+                return
+            directory = first.parent
+            filename = download_filename(first.stem + name.suffix,
+                                         lambda n: (directory / n) in pending or (directory / n).exists())
+            path = directory / filename
+        else:
+            previous_export = None
+            downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+            directory = Path(settings.value("saveFolder") or downloads or Path.home() / "Downloads")
+            filename = download_filename(suggested, lambda n: (directory / n) in pending or (directory / n).exists())
+            if name.suffix.lower() in {".jpg", ".jpeg"}:
+                choosing_image = (name.stem, time.monotonic())
+            chosen, _ = QFileDialog.getSaveFileName(window, "Save As", str(directory / filename),
+                                                    f"{name.suffix[1:].upper()} files (*{name.suffix})" if name.suffix else "All files (*)")
+            path = Path(chosen) if chosen else None
+            if name.suffix.lower() in {".jpg", ".jpeg"}:
+                choosing_image = None
+                previous_export = (name.stem, time.monotonic(), path)
+                replay = deferred_json
+                deferred_json = None
+                if path and replay:
+                    page.download(*replay)
+            if path is None:
+                request.cancel()
+                return
+            settings.setValue("saveFolder", str(path.parent))
         pending.add(path)
-        request.setDownloadDirectory(str(directory))
-        request.setDownloadFileName(name)
+        request.setDownloadDirectory(str(path.parent))
+        request.setDownloadFileName(path.name)
 
         def finished() -> None:
+            nonlocal last_saved
             pending.discard(path)
             if request.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+                last_saved = path
+                reveal.setEnabled(True)
                 notify(f"Saved {path}")
             elif request.state() == QWebEngineDownloadRequest.DownloadState.DownloadInterrupted:
                 notify(f"Download failed: {request.interruptReasonString()}")
@@ -730,6 +769,13 @@ def main() -> int:
         request.isFinishedChanged.connect(finished)
         request.accept()
 
+    def report_requested(request):
+        url = request.requestedUrl()
+        if (url.scheme() == "http" and url.host() == "127.0.0.1" and url.port() == port
+                and re.fullmatch(r"/api/collections/\d+/report\.(csv|pdf)", url.path())):
+            page.download(url)
+
+    page.newWindowRequested.connect(report_requested)
     profile.downloadRequested.connect(download_requested)
     view.load(QUrl(f"http://127.0.0.1:{port}/"))
     window.show()
