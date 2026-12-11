@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
+import random
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -316,15 +319,11 @@ def ensure_std_streams() -> None:
             setattr(sys, name, devnull)
 
 
-def bind_desktop_socket(profile_dir: Path) -> socket.socket:
-    """Reserve a stable localhost origin for this profile's browser storage."""
-    profile_dir.mkdir(parents=True, exist_ok=True)
-    port_file = profile_dir / "port"
-    try:
-        port = int(port_file.read_text(encoding="ascii"))
-    except FileNotFoundError:
-        port = 0
+def _desktop_port_in_use(error: OSError) -> bool:
+    return error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10048
 
+
+def _bind_loopback(port: int) -> socket.socket:
     sock = socket.socket()
     try:
         if os.name == "nt":
@@ -332,13 +331,64 @@ def bind_desktop_socket(profile_dir: Path) -> socket.socket:
         else:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         sock.bind(("127.0.0.1", port))
-        if not port:
-            with port_file.open("x", encoding="ascii") as stream:
-                stream.write(str(sock.getsockname()[1]))
         return sock
     except BaseException:
         sock.close()
         raise
+
+
+def bind_desktop_socket(profile_dir: Path) -> tuple[socket.socket, bool]:
+    """Return a bound socket and whether the window needs temporary storage."""
+    port_file = profile_dir / "port"
+    missing = False
+    saved = None
+    try:
+        value = int(port_file.read_text(encoding="ascii"))
+        if 1 <= value <= 65535:
+            saved = value
+    except FileNotFoundError:
+        missing = True
+    except (OSError, ValueError):
+        pass
+
+    temporary = False
+    if saved is not None:
+        try:
+            return _bind_loopback(saved), False
+        except OSError as error:
+            temporary = _desktop_port_in_use(error)
+
+    # Windows can reserve blocks in the dynamic range after a reboot.
+    candidates = random.sample(range(20000, 40000), 21)
+    if saved in candidates:
+        candidates.remove(saved)
+    for port in candidates[:20]:
+        try:
+            sock = _bind_loopback(port)
+            break
+        except OSError as error:
+            last_error = error
+    else:
+        raise OSError("Could not bind any of 20 desktop ports in 20000-39999.") from last_error
+
+    if not temporary:
+        try:
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=profile_dir, delete=False) as stream:
+                draft = Path(stream.name)
+                stream.write(str(port).encode("ascii"))
+            try:
+                if missing:
+                    # A simultaneous first launch may already own the saved origin.
+                    os.link(draft, port_file)
+                else:
+                    os.replace(draft, port_file)
+            finally:
+                draft.unlink(missing_ok=True)
+        except OSError:
+            # Even a read-only profile directory should allow a temporary launch.
+            temporary = True
+    return sock, temporary
 
 
 def wait_for_server(port: int, timeout: float = 30.0) -> bool:
@@ -526,9 +576,9 @@ def main() -> int:
     app = QApplication(sys.argv)
     profile_dir = default_data_dir() / "webengine"
     try:
-        sock = bind_desktop_socket(profile_dir)
-    except (OSError, ValueError, OverflowError) as error:
-        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server. Close any other PANO PRO window and retry.\n{error}")
+        sock, temporary = bind_desktop_socket(profile_dir)
+    except OSError as error:
+        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server.\n{error}")
         return 1
     port = sock.getsockname()[1]
     threading.Thread(target=start_server, args=(sock,), daemon=True).start()
@@ -539,10 +589,14 @@ def main() -> int:
     view = QWebEngineView()
     profile = view.page().profile()
     named_profile = None
-    if profile.isOffTheRecord():
-        named_profile = QWebEngineProfile("PanoPro", app)
-        named_profile.setPersistentStoragePath(str(profile_dir / "storage"))
-        named_profile.setCachePath(str(profile_dir / "cache"))
+    if temporary or profile.isOffTheRecord():
+        if temporary:
+            # A concurrent window must not open the normal Chromium storage directory.
+            named_profile = QWebEngineProfile(app)
+        else:
+            named_profile = QWebEngineProfile("PanoPro", app)
+            named_profile.setPersistentStoragePath(str(profile_dir / "storage"))
+            named_profile.setCachePath(str(profile_dir / "cache"))
         profile = named_profile
         view.setPage(QWebEnginePage(profile, view))
     page = view.page()
@@ -615,6 +669,8 @@ def main() -> int:
     view.resize(1440, 960)
     view.load(QUrl(f"http://127.0.0.1:{port}/"))
     view.show()
+    if temporary:
+        notify("Temporary window: settings saved here won't carry over.")
     try:
         return app.exec()
     finally:
