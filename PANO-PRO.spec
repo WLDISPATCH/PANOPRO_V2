@@ -8,7 +8,7 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 project_root = Path(SPECPATH).resolve()
 block_cipher = None
 
-datas = collect_data_files("pano_namer", includes=["static/*", "static/**/*"])
+datas = collect_data_files("pano_namer", includes=["static/*", "static/**/*", "assets/*"])
 hiddenimports = (
     collect_submodules("uvicorn")
     + collect_submodules("uvicorn.loops")
@@ -49,7 +49,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(project_root / "inlinegroupinc_logo.ico"),
+    icon=str(project_root / "pano_namer/assets/pano_pro.ico"),
 )
 
 coll = COLLECT(

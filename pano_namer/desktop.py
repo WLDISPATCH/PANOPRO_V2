@@ -456,6 +456,22 @@ def _selection_directory(selection: list[str]) -> Path | None:
 def main() -> int:
     import atexit
 
+    import getpass
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+    instance_name = "InlineGroup.PanoPro." + getpass.getuser()
+    def activate_existing():
+        client = QLocalSocket()
+        client.connectToServer(instance_name)
+        if not client.waitForConnected(500):
+            return False
+        client.write(b"activate")
+        client.flush()
+        client.disconnectFromServer()
+        return True
+
+    if activate_existing():
+        return 0
     ensure_std_streams()
     log_path = enable_crash_logging()
     if log_path is not None:
@@ -578,7 +594,28 @@ def main() -> int:
     # the QApplication is created.
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("InlineGroup.PanoPro")
+    from PySide6.QtCore import QSettings
+    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtWidgets import QSplashScreen
+    from pano_namer.desktop_window import DesktopWindow
+
     app = QApplication(sys.argv)
+    instance = QLocalServer(app)
+    instance.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    if not instance.listen(instance_name):
+        if activate_existing():
+            return 0
+        QMessageBox.critical(None, "PANO PRO", f"{instance.errorString()}\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
+    assets = Path(__file__).parent / "assets"
+    app.setWindowIcon(QIcon(str(assets / "pano_pro.ico")))
+    splash = QSplashScreen(QPixmap(str(assets / "pano_pro.png")))
+    splash.show()
+    app.processEvents()
+    settings = QSettings("Inline Group Inc.", "PANO PRO")
     os.environ.setdefault("PANOPRO_DATA_DIR", str(_APP_DIR / "data"))
     checkout = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
     try:
@@ -587,19 +624,19 @@ def main() -> int:
         if not _DESKTOP_STATE_FILE.exists() and old_state.is_file():
             _DESKTOP_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
             _DESKTOP_STATE_FILE.write_bytes(old_state.read_bytes())
-    except (OSError, sqlite3.Error) as error:
+    except (OSError, ValueError, sqlite3.Error) as error:
         QMessageBox.critical(None, "PANO PRO", f"Could not initialize desktop data.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
         return 1
     profile_dir = default_data_dir() / "webengine"
     try:
         sock, temporary = bind_desktop_socket(profile_dir)
     except OSError as error:
-        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server.\n{error}")
+        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
         return 1
     port = sock.getsockname()[1]
     threading.Thread(target=start_server, args=(sock,), daemon=True).start()
     if not wait_for_server(port):
-        QMessageBox.critical(None, "PANO PRO", "The desktop server did not start.")
+        QMessageBox.critical(None, "PANO PRO", f"The desktop server did not start.\nLog: {_DESKTOP_LOG_FILE}")
         return 1
 
     view = QWebEngineView()
@@ -615,7 +652,22 @@ def main() -> int:
             named_profile.setCachePath(str(profile_dir / "cache"))
         profile = named_profile
         view.setPage(QWebEnginePage(profile, view))
+    window = DesktopWindow(view, settings, default_data_dir(), _DESKTOP_LOG_FILE)
+
+    def activate_window():
+        while instance.hasPendingConnections():
+            instance.nextPendingConnection().deleteLater()
+        if window.isMinimized():
+            window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
+
+    instance.newConnection.connect(activate_window)
     page = view.page()
+    def finish_splash(_ok):
+        splash.finish(window)
+        page.loadFinished.disconnect(finish_splash)
+    page.loadFinished.connect(finish_splash)
     channel = QWebChannel(page)
     bridge = DesktopBridge()
     channel.registerObject("desktopBridge", bridge)
@@ -632,22 +684,19 @@ def main() -> int:
 
     def _handle_fullscreen_request(request) -> None:
         request.accept()
-        if request.toggleOn():
-            view.showFullScreen()
-        else:
-            view.showNormal()
+        window.set_fullscreen(request.toggleOn())
 
     page.fullScreenRequested.connect(_handle_fullscreen_request)
 
     title = f"PANO PRO v{__version__}"
-    view.setWindowTitle(title)
+    window.setWindowTitle(title)
     title_timer = QTimer(view)
     title_timer.setSingleShot(True)
-    title_timer.timeout.connect(lambda: view.setWindowTitle(title))
+    title_timer.timeout.connect(lambda: window.setWindowTitle(title))
     pending: set[Path] = set()
 
     def notify(text: str) -> None:
-        view.setWindowTitle(f"{title} - {text}")
+        window.setWindowTitle(f"{title} - {text}")
         title_timer.start(6000)
 
     def download_requested(request: QWebEngineDownloadRequest) -> None:
@@ -682,9 +731,8 @@ def main() -> int:
         request.accept()
 
     profile.downloadRequested.connect(download_requested)
-    view.resize(1440, 960)
     view.load(QUrl(f"http://127.0.0.1:{port}/"))
-    view.show()
+    window.show()
     if migrated:
         notify(f"Data now lives in {default_data_dir()}. The original folder remains as a backup.")
     if temporary:
@@ -693,7 +741,7 @@ def main() -> int:
         return app.exec()
     finally:
         # The view owns the page. Flush the disk profile after its page is gone.
-        delete(view)
+        delete(window)
         if named_profile is not None:
             delete(named_profile)
 
