@@ -5,6 +5,7 @@ import json
 import os
 import random
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -15,10 +16,11 @@ from pathlib import Path
 from pano_namer import __version__
 from pano_namer.config import default_data_dir
 from pano_namer.desktop_downloads import download_filename
-from pano_namer.main import create_app
+from pano_namer.desktop_migration import migrate_data
 
-_DESKTOP_STATE_FILE = Path.home() / ".pano_namer_desktop_state.json"
-_DESKTOP_LOG_FILE = Path.home() / ".pano_namer_desktop.log"
+_APP_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "PANO PRO"
+_DESKTOP_STATE_FILE = _APP_DIR / "desktop_state.json"
+_DESKTOP_LOG_FILE = _APP_DIR / "logs" / "desktop.log"
 
 
 def enable_crash_logging(log_path: Path = _DESKTOP_LOG_FILE) -> Path | None:
@@ -36,6 +38,7 @@ def enable_crash_logging(log_path: Path = _DESKTOP_LOG_FILE) -> Path | None:
     from datetime import datetime
 
     try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         handle = log_path.open("a", encoding="utf-8", errors="replace")
         handle.write(
             f"\n=== PANO PRO v{__version__} started {datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} ===\n"
@@ -410,7 +413,9 @@ def wait_for_server(port: int, timeout: float = 30.0) -> bool:
 def start_server(sock: socket.socket) -> None:
     import uvicorn
 
-    server = uvicorn.Server(uvicorn.Config(create_app(), log_level="warning"))
+    from pano_namer.main import app
+
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     server.run(sockets=[sock])
 
 
@@ -574,6 +579,17 @@ def main() -> int:
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
     app = QApplication(sys.argv)
+    os.environ.setdefault("PANOPRO_DATA_DIR", str(_APP_DIR / "data"))
+    checkout = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    try:
+        migrated = migrate_data(default_data_dir(), [Path.cwd(), checkout])
+        old_state = Path.home() / ".pano_namer_desktop_state.json"
+        if not _DESKTOP_STATE_FILE.exists() and old_state.is_file():
+            _DESKTOP_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _DESKTOP_STATE_FILE.write_bytes(old_state.read_bytes())
+    except (OSError, sqlite3.Error) as error:
+        QMessageBox.critical(None, "PANO PRO", f"Could not initialize desktop data.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
     profile_dir = default_data_dir() / "webengine"
     try:
         sock, temporary = bind_desktop_socket(profile_dir)
@@ -669,6 +685,8 @@ def main() -> int:
     view.resize(1440, 960)
     view.load(QUrl(f"http://127.0.0.1:{port}/"))
     view.show()
+    if migrated:
+        notify(f"Data now lives in {default_data_dir()}. The original folder remains as a backup.")
     if temporary:
         notify("Temporary window: settings saved here won't carry over.")
     try:

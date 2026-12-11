@@ -5,7 +5,7 @@ from hashlib import sha1
 from pathlib import Path
 from uuid import uuid4
 
-from pano_namer.config import FIXED_CRS
+from pano_namer.config import FIXED_CRS, default_data_dir
 
 
 def overlay_preview_dir(base_dir: Path) -> Path:
@@ -60,7 +60,7 @@ def _pdf_bounds_from_gpts(gpts: list[float]) -> list[float]:
 def _render_pdf_preview(path: Path, preview_dir: Path | None = None) -> tuple[Path, int, int]:
     import fitz
 
-    preview_dir = (preview_dir or overlay_preview_dir(Path.cwd() / ".pano_namer_data")).resolve()
+    preview_dir = (preview_dir or overlay_preview_dir(default_data_dir())).resolve()
     preview_dir.mkdir(parents=True, exist_ok=True)
     stat = path.stat()
     token = sha1(f"{path.resolve()}::{stat.st_mtime_ns}::{stat.st_size}".encode("utf-8")).hexdigest()[:12]
