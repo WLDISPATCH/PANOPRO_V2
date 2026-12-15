@@ -239,6 +239,32 @@ def test_render_mode_pin_override_selects_tier(render_state, monkeypatch):
     assert resolve_render_mode(render_state) == "gpu"
 
 
+@pytest.mark.parametrize(("state", "expected"), [
+    ({"mode": "software", "crashes": [1, 2, 3]}, "gpu_safe"),
+    ({"tier": "software"}, "gpu_safe"),
+    ({"tier": "software", "manual": True}, "software"),
+    ({"tier": "software", "since": "2026-07-01", "version": "2.10.0"}, "gpu_safe"),
+    ({"tier": "software", "since": "2026-07-30", "version": "2.9.9"}, "gpu_safe"),
+    ({"tier": "software", "since": "2026-07-30", "version": "2.10.0"}, "software"),
+])
+def test_software_retry(render_state, monkeypatch, state, expected):
+    import json
+    _reset_env(monkeypatch)
+    monkeypatch.setattr("pano_namer.desktop.__version__", "2.10.0")
+    render_state.write_text(json.dumps(state))
+    assert resolve_render_mode(render_state, "2026-07-31T00:00:00") == expected
+    if expected == "gpu_safe":
+        assert json.loads(render_state.read_text())["crashes"] == []
+
+
+@pytest.mark.parametrize("tier", ["gpu_safe", "software"])
+def test_explicit_mode_before_legacy_migration(render_state, monkeypatch, tier):
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("PANOPRO_RENDER_MODE", tier)
+    render_state.write_text('{"mode": "software"}')
+    assert resolve_render_mode(render_state, "2026-07-31T00:00:00") == tier
+
+
 def test_configure_webengine_flags_per_mode(monkeypatch):
     monkeypatch.delenv("PANOPRO_CHROMIUM_FLAGS", raising=False)
     monkeypatch.delenv("QTWEBENGINE_CHROMIUM_FLAGS", raising=False)

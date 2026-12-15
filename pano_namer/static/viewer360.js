@@ -26,6 +26,10 @@ function zoomToFov(zoom) {
 }
 
 function mount(container, options = {}) {
+  if (new URLSearchParams(location.search).get("render") === "software") {
+    container.textContent = "360 view is off in safe graphics mode. Turn it on in View ▸ Graphics.";
+    return null;
+  }
   let viewer;
   try {
     viewer = new Viewer({

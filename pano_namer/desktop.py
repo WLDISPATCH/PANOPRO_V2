@@ -221,7 +221,7 @@ def resolve_render_mode(
     state = _read_render_state(state_file)
     # Legacy hard software pin written by 2.8.x before tiers existed.
     if state.get("mode") == "software":
-        return "software"
+        state = {}
 
     # Only gpu_safe/software are auto tiers now. A stored full "gpu" (the old
     # default from <=2.8.1, or a stale value) migrates to the gpu_safe default.
@@ -229,7 +229,20 @@ def resolve_render_mode(
     if tier not in _AUTO_RENDER_TIERS:
         tier = "gpu_safe"
     if tier == "software":
-        return "software"
+        from datetime import UTC, datetime, timedelta
+
+        if state.get("manual"):
+            return "software"
+        try:
+            since = datetime.fromisoformat(state["since"]).astimezone(UTC)
+            elapsed = datetime.fromisoformat(now_iso).astimezone(UTC) - since
+            older_version = tuple(map(int, state["version"].split("."))) < tuple(map(int, __version__.split(".")))
+            if elapsed < timedelta(days=_CRASH_WINDOW_DAYS) and not older_version:
+                return "software"
+        except (KeyError, TypeError, AttributeError, ValueError):
+            pass  # Older releases did not record when or why software mode began.
+        tier = "gpu_safe"
+        state = {}
 
     raw = state.get("crashes")
     crashes = list(raw) if isinstance(raw, list) else []
@@ -244,7 +257,7 @@ def resolve_render_mode(
         tier = _next_render_tier(tier)
         crashes = []  # fresh window for the new tier
         if tier == "software":
-            _write_render_state(state_file, {"tier": "software", "crashes": []})
+            _write_render_state(state_file, {"tier": "software", "crashes": [], "since": now_iso, "version": __version__})
             return "software"
     _write_render_state(state_file, {"tier": tier, "running": now_iso, "crashes": crashes})
     return tier
@@ -694,6 +707,8 @@ def main() -> int:
     page.fullScreenRequested.connect(_handle_fullscreen_request)
 
     title = f"PANO PRO v{__version__}"
+    if render_mode == "software":
+        title += " · safe graphics (360 view off)"
     window.setWindowTitle(title)
     title_timer = QTimer(view)
     title_timer.setSingleShot(True)
@@ -704,8 +719,21 @@ def main() -> int:
         window.setWindowTitle(f"{title} - {text}")
         title_timer.start(6000)
 
+    graphics = window.view_menu.addMenu("Graphics")
+    graphics.addAction(f"Current mode: {render_mode}").setEnabled(False)
+
+    def select_graphics(tier: str) -> None:
+        preference = {"tier": tier, "crashes": []}
+        if tier == "software":
+            preference["manual"] = True
+        _write_render_state(_RENDER_STATE_FILE, preference)
+        notify("Restart PANO PRO to apply the graphics change.")
+
+    graphics.addAction("Try GPU graphics on next start", lambda: select_graphics("gpu_safe"))
+    graphics.addAction("Use safe software graphics on next start", lambda: select_graphics("software"))
     last_saved = None
     reveal = window.file_menu.addAction("Show last saved file", lambda: bridge.openPath(str(last_saved), "reveal"))
+    window.file_menu.insertAction(window.exit_action, reveal)
     reveal.setEnabled(False)
     previous_export = None
     choosing_image = None
@@ -781,7 +809,7 @@ def main() -> int:
 
     page.newWindowRequested.connect(report_requested)
     profile.downloadRequested.connect(download_requested)
-    view.load(QUrl(f"http://127.0.0.1:{port}/"))
+    view.load(QUrl(f"http://127.0.0.1:{port}/?render={render_mode}"))
     window.show()
     if migrated:
         notify(f"Data now lives in {default_data_dir()}. The original folder remains as a backup.")

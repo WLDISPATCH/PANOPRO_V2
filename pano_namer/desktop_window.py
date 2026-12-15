@@ -22,7 +22,7 @@ class DesktopWindow(QMainWindow):
         view.setZoomFactor(settings.value("zoom", 1.0, type=float))
         self.file_menu = self.menuBar().addMenu("&File")
         self.file_menu.addAction("Open data folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(data))))
-        self.file_menu.addAction("Exit", self.close)
+        self.exit_action = self.file_menu.addAction("Exit", self.close)
         self.view_menu = menu = self.menuBar().addMenu("&View")
         for title, key, app in [("Pano Pro", "Ctrl+1", "panopro"), ("Pano Overlays", "Ctrl+2", "pano-overlays")]:
             script = f"""document.querySelector('.app-switcher [data-app="{app}"]').click()"""
