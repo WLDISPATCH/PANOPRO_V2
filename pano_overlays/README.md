@@ -61,3 +61,5 @@ In the full equirectangular image, the middle pixel column is yaw 0 and the hori
 - Terrain occlusion, distance labels, and saved layer styles remain Phase 3 work.
 - The 360 view requires WebGL. The flat canvas remains available when the viewer cannot initialize.
 
+
+When WebGL 2 is unavailable, panoramas open in Flat view and JPG export stays available. In PANO PRO, choose **View ▸ Graphics ▸ Try GPU graphics on next start** and restart to retry the 360 view.

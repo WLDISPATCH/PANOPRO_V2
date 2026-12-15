@@ -6,6 +6,7 @@ import { details, readMetadata, type Metadata } from './metadata';
 import { limitFeature, markers, overlayLabel, project, renderFlat, trace, type Overlay } from './render';
 import { gpanoHeading, imageCrop, type Crop } from './geo/pano';
 import { setupGround } from './ground';
+import { hasWebGL } from './graphics';
 import { waitForImage } from './imageLoad';
 import { originalExif, writePanoramaJpeg } from './jpeg';
 import { buildExportSettings, checkExportSize, exportStem } from './exportSettings';
@@ -40,6 +41,16 @@ export function mountPanoOverlay(root: HTMLElement): { unmount(): void } {
   let viewerWarning: string | undefined;
   let viewerRevision = 0;
   let viewer: Viewer | undefined;
+  let webglAvailable: boolean | undefined;
+  function useFlatGraphics() {
+    webglAvailable = false;
+    viewerWarning = '360 view needs graphics acceleration, which is off on this PC. Flat view and export still work.';
+    if (new URLSearchParams(location.search).get('render') === 'software') viewerWarning += ' Turn it on in View ▸ Graphics.';
+    const button = el<HTMLButtonElement>('sphere');
+    button.disabled = true;
+    button.title = viewerWarning;
+    chooseView('flat');
+  }
   let viewerReady = false;
   let view: 'sphere' | 'flat' = 'sphere';
   let overlays: Overlay[] = [];
@@ -306,6 +317,8 @@ export function mountPanoOverlay(root: HTMLElement): { unmount(): void } {
     viewer = undefined;
     viewerReady = false;
     viewerWarning = undefined;
+    webglAvailable ??= hasWebGL(document.createElement('canvas'));
+    if (!webglAvailable) return useFlatGraphics();
     chooseView(view);
     try {
       // Explicit crop metadata keeps PSV aligned with the full virtual equirectangular canvas.
@@ -314,6 +327,10 @@ export function mountPanoOverlay(root: HTMLElement): { unmount(): void } {
       const instance = new Viewer({ container: el('viewer'), adapter: EquirectangularAdapter.withConfig({ useXmpData: false }),
         plugins: [MarkersPlugin.withConfig({ clickEventOnMarker: true })], navbar: ['zoom', 'fullscreen'],
         defaultYaw: az * rad, defaultPitch: pitch * rad });
+      if (!instance.renderer) {
+        el('viewer').replaceChildren();
+        return useFlatGraphics();
+      }
       viewer = instance;
       instance.addEventListener('click', event => {
         if (event.data.rightclick || instance !== viewer) return;

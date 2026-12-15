@@ -2073,15 +2073,7 @@ function visibleMapPhotos() {
   const bounds = mapDateBounds();
   return (state.mapData?.photos || []).filter((photo) => {
     if (!(state.mapVisibility.showProcessed || !photo.applied)) return false;
-    // Undated panos are never hidden by the date filter (don't lose unknowns).
-    if (bounds && photo.capture_ts) {
-      const captured = new Date(photo.capture_ts);
-      if (!Number.isNaN(captured.getTime())) {
-        if (bounds.start && captured < bounds.start) return false;
-        if (bounds.end && captured > bounds.end) return false;
-      }
-    }
-    return true;
+    return !hiddenByMapDate(photo, bounds);
   });
 }
 
@@ -2894,6 +2886,7 @@ function centerMapOnPhoto(photoId, zoomIn = false) {
 }
 
 function renderMap() {
+  updateMapDateNotice();
   elements.mapCanvas.classList.toggle("is-draw-mode", state.drawArea.active);
   elements.drawAreaButton.classList.toggle("is-active", state.drawArea.active);
   const editing = state.areaEdit.active || state.areaEdit.picking;
@@ -3235,6 +3228,7 @@ async function deleteOverlay(overlayId) {
 }
 
 async function importPhotos(paths) {
+  const previousIds = new Set(state.photos.map(photo => photo.id));
   if (!requireCurrentProject("import photos") || !paths.length) return;
   const payload = await withBusy(
     "Importing photos…",
@@ -3287,11 +3281,12 @@ async function importPhotos(paths) {
   const nonPano = summary.non_pano_skipped
     ? ` ${summary.non_pano_skipped} raw/non-pano file${summary.non_pano_skipped === 1 ? "" : "s"} ignored.`
     : "";
-  setStatus(`Import complete. ${summary.imported || 0} imported, ${summary.duplicates || 0} duplicates skipped, ${summary.errors || 0} errors.${nonPano}`);
+  setStatus(`Import complete. ${summary.imported || 0} imported, ${summary.duplicates || 0} duplicates skipped, ${summary.errors || 0} errors.${nonPano}${revealImportedPanos(previousIds)}`);
   setTab("photos");
 }
 
 async function importPhotoFiles(files) {
+  const previousIds = new Set(state.photos.map(photo => photo.id));
   const uploadableFiles = [...files].filter((file) => /\.(jpe?g|png)$/i.test(file.name));
   if (!state.currentProjectId || !uploadableFiles.length) return;
   const payload = await withBusy(
@@ -3308,7 +3303,7 @@ async function importPhotoFiles(files) {
     },
   );
   const summary = payload?.summary || {};
-  setStatus(`Import complete. ${summary.imported || 0} imported, ${summary.duplicates || 0} duplicates skipped, ${summary.errors || 0} errors.`);
+  setStatus(`Import complete. ${summary.imported || 0} imported, ${summary.duplicates || 0} duplicates skipped, ${summary.errors || 0} errors.${revealImportedPanos(previousIds)}`);
   setTab("photos");
 }
 
@@ -3603,6 +3598,7 @@ function smartGuardFail(title, message) {
 }
 
 async function runSmartImport() {
+  const previousIds = new Set(state.photos.map(photo => photo.id));
   if (!state.currentProjectId) {
     smartGuardFail("Smart Import", "No template selected. Switch to Advanced mode and pick one under System → Settings.");
     return;
@@ -3670,8 +3666,8 @@ async function runSmartImport() {
       parts.push("Shared registry was not checked (Supabase not configured).");
     }
     finishSmartProgress(parts.join(" "), false);
-    setStatus(`Smart Import complete. ${result.staged} pano${result.staged === 1 ? "" : "s"} staged.`);
     await refreshProjectData();
+    setStatus(`Smart Import complete. ${result.staged} pano${result.staged === 1 ? "" : "s"} staged.${revealImportedPanos(previousIds)}`);
     setTab("map");
   } catch (error) {
     finishSmartProgress(error.message, true);
