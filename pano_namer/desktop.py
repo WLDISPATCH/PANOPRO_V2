@@ -506,7 +506,6 @@ def main() -> int:
 
     desktop_dir = Path.home() / "Desktop"
     fallback_dir = desktop_dir if desktop_dir.exists() else Path.home()
-    current_dir = _load_last_picker_dir() or fallback_dir
 
     def pick_directories() -> list[str]:
         nonlocal current_dir
@@ -620,7 +619,11 @@ def main() -> int:
     os.environ.setdefault("PANOPRO_DATA_DIR", str(_APP_DIR / "data"))
     checkout = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
     try:
-        migrated = migrate_data(default_data_dir(), [Path.cwd(), checkout])
+        roots = [Path.cwd(), checkout]
+        hint = checkout / "legacy-checkout.txt"
+        if getattr(sys, "frozen", False) and hint.is_file():
+            roots.append(Path(hint.read_text(encoding="utf-8-sig").strip()))
+        migrated = migrate_data(default_data_dir(), roots)
         old_state = Path.home() / ".pano_namer_desktop_state.json"
         if not _DESKTOP_STATE_FILE.exists() and old_state.is_file():
             _DESKTOP_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -628,6 +631,7 @@ def main() -> int:
     except (OSError, ValueError, sqlite3.Error) as error:
         QMessageBox.critical(None, "PANO PRO", f"Could not initialize desktop data.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
         return 1
+    current_dir = _load_last_picker_dir() or fallback_dir
     profile_dir = default_data_dir() / "webengine"
     try:
         sock, temporary = bind_desktop_socket(profile_dir)
