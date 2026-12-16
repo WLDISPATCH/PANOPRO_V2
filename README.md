@@ -17,7 +17,17 @@ Windows-first, web-ready app for importing DJI 360 photos, matching them to DXF-
 - Batch rename planning using `YYMMDD_AREA_sequence`
 - FastAPI service layer and PySide6 desktop host
 
-## Quick Install (New Machine)
+## Pano Overlays section
+
+Open **Pano Overlays** in the top bar to project local GIS layers onto a DJI panorama and export an annotated JPG with its JSON sidecar. Processing runs entirely in the browser. Switching tabs keeps the current panorama open. In the desktop app, choose a filename in Save As. The JSON sidecar is saved beside the JPG.
+
+The source lives in `pano_overlays/`. To rebuild the bundled section, run `.\scripts\build_pano_overlays.ps1` from the repository root with Node.js 22 installed. Desktop installs use the committed bundle.
+
+## Install
+
+Run `PANO-PRO-Setup-3.0.0.exe` and launch **PANO PRO** from the Start menu. Windows SmartScreen may warn because the installer is unsigned. For a trusted copy, choose **More info → Run anyway**. Run a newer Setup to update. Desktop data stays in `%LOCALAPPDATA%\PANO PRO\data` across upgrades and uninstall. If you have a legacy checkout, launch the updated desktop app once from that checkout before using the Start menu shortcut. It copies the old data and keeps the original as a backup. Python is only required on development machines.
+
+## Development machines
 
 For setting up a fresh computer, use the one-click installer instead of the
 manual steps below:
@@ -165,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
 That produces:
 
 - `dist\PANO-PRO\`
-- `dist\PANO-PRO-v2.7.0-dev-windows.zip`
+- `dist\PANO-PRO-v3.0.0-windows.zip`
 
 Windows installer, if Inno Setup 6 is installed:
 
@@ -175,7 +185,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -Installer
 
 That also produces:
 
-- `dist\installer\PANO-PRO-Setup-2.7.0-dev.exe`
+- `dist\installer\PANO-PRO-Setup-3.0.0.exe`
 
 Notes:
 

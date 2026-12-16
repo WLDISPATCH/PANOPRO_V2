@@ -1,0 +1,124 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "North survey target"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -111.4,
+          56.903
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "East survey target"
+      },
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          -111.394,
+          56.9
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "North lease boundary"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -111.405,
+              56.902
+            ],
+            [
+              -111.403,
+              56.905
+            ],
+            [
+              -111.397,
+              56.905
+            ],
+            [
+              -111.398,
+              56.902
+            ],
+            [
+              -111.405,
+              56.902
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "Haul road"
+      },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            -111.408,
+            56.898
+          ],
+          [
+            -111.406,
+            56.901
+          ],
+          [
+            -111.399,
+            56.903
+          ],
+          [
+            -111.393,
+            56.904
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "name": "South exclusion zone"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -111.402,
+              56.896
+            ],
+            [
+              -111.398,
+              56.896
+            ],
+            [
+              -111.399,
+              56.898
+            ],
+            [
+              -111.401,
+              56.898
+            ],
+            [
+              -111.402,
+              56.896
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

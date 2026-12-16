@@ -1,0 +1,50 @@
+:root {
+  --app-switcher-height: 44px;
+}
+
+.app-switcher {
+  height: var(--app-switcher-height);
+  padding: 0 16px;
+  background: var(--brand-navy-deep);
+  color: #fff;
+}
+
+.app-switcher [role="tablist"] {
+  height: 100%;
+  display: flex;
+  gap: 4px;
+}
+
+.app-switcher [role="tab"] {
+  padding: 0 14px;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #c2d4df;
+}
+
+.app-switcher [role="tab"]:hover,
+.app-switcher [aria-selected="true"] {
+  background: var(--brand-navy);
+  color: #fff;
+}
+
+.app-switcher [aria-selected="true"] {
+  border-bottom-color: var(--brand-teal);
+}
+
+.app-switcher [role="tab"]:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+
+.app-section[hidden] {
+  display: none;
+}
+
+.pano-overlays-host {
+  height: calc(100vh - var(--app-switcher-height));
+  overflow: auto;
+}

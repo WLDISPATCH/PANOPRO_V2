@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import errno
+import socket
 from pathlib import Path
 
 import pytest
 
+from pano_namer import desktop
 from pano_namer.desktop import (
     _load_last_picker_dir,
     _save_last_picker_dir,
     _selection_directory,
+    bind_desktop_socket,
     configure_webengine,
     mark_render_clean_exit,
     resolve_render_mode,
 )
+from pano_namer.desktop_downloads import download_filename
 
 
 def test_save_and_load_last_picker_dir(tmp_path):
@@ -40,6 +45,87 @@ def test_selection_directory_uses_first_selected_file_parent(tmp_path):
     assert _selection_directory([str(file_path)]) == folder
     assert _selection_directory([str(folder)]) == folder
     assert _selection_directory([]) is None
+
+
+@pytest.mark.parametrize(("suggested", "taken", "expected"), [
+    ("survey.jpg", (), "survey.jpg"),
+    ("survey.jpg", ("survey.jpg", "survey (1).jpg"), "survey (2).jpg"),
+    ("survey.settings.json", ("survey.settings.json",), "survey.settings (1).json"),
+    ("survey", ("survey",), "survey (1)"),
+    (r"..\folder\survey.jpg", (), "survey.jpg"),
+    ("", (), "download"),
+])
+def test_download_filename(suggested, taken, expected):
+    assert download_filename(suggested, taken.__contains__) == expected
+
+
+def test_desktop_port_survives_relaunch(tmp_path):
+    first, temporary = bind_desktop_socket(tmp_path)
+    with first:
+        address = first.getsockname()
+        assert not temporary
+        assert 20000 <= address[1] <= 39999
+        assert (tmp_path / "port").read_text() == str(address[1])
+    second, temporary = bind_desktop_socket(tmp_path)
+    with second:
+        assert not temporary
+        assert second.getsockname() == address
+
+
+@pytest.mark.parametrize("contents", [b"broken", b"0", b"65536", b"\\xff"])
+def test_corrupt_desktop_port_replaced(tmp_path, contents):
+    port_file = tmp_path / "port"
+    port_file.write_bytes(contents)
+    sock, temporary = bind_desktop_socket(tmp_path)
+    with sock:
+        port = sock.getsockname()[1]
+        assert not temporary and 20000 <= port <= 39999
+        assert port_file.read_text() == str(port)
+
+
+def test_busy_desktop_port_keeps_saved_origin(tmp_path):
+    port_file = tmp_path / "port"
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        saved = str(busy.getsockname()[1])
+        port_file.write_text(saved)
+        sock, temporary = bind_desktop_socket(tmp_path)
+        with sock:
+            assert temporary and 20000 <= sock.getsockname()[1] <= 39999
+            assert port_file.read_text() == saved
+
+
+def test_reserved_desktop_port_replaced(tmp_path, monkeypatch):
+    original_bind = desktop._bind_loopback
+    port_file = tmp_path / "port"
+    port_file.write_text("54324")
+
+    def simulate_reservation(port):
+        if port == 54324:
+            raise PermissionError(errno.EACCES, "Port is reserved")
+        return original_bind(port)
+
+    monkeypatch.setattr(desktop, "_bind_loopback", simulate_reservation)
+    sock, temporary = bind_desktop_socket(tmp_path)
+    with sock:
+        port = sock.getsockname()[1]
+        assert not temporary and 20000 <= port <= 39999
+        assert port_file.read_text() == str(port)
+
+
+def test_desktop_ports_exhausted_after_twenty_attempts(tmp_path, monkeypatch):
+    attempts = []
+
+    def unavailable(port):
+        attempts.append(port)
+        raise PermissionError(errno.EACCES, "Port is reserved")
+
+    monkeypatch.setattr(desktop, "_bind_loopback", unavailable)
+    with pytest.raises(OSError, match="20 desktop ports"):
+        bind_desktop_socket(tmp_path)
+    assert len(set(attempts)) == len(attempts) == 20
+    assert not (tmp_path / "port").exists()
 
 
 @pytest.fixture()
@@ -151,6 +237,32 @@ def test_render_mode_pin_override_selects_tier(render_state, monkeypatch):
     monkeypatch.delenv("PANOPRO_DISABLE_GPU", raising=False)
     monkeypatch.setenv("PANOPRO_RENDER_MODE", "gpu")
     assert resolve_render_mode(render_state) == "gpu"
+
+
+@pytest.mark.parametrize(("state", "expected"), [
+    ({"mode": "software", "crashes": [1, 2, 3]}, "gpu_safe"),
+    ({"tier": "software"}, "gpu_safe"),
+    ({"tier": "software", "manual": True}, "software"),
+    ({"tier": "software", "since": "2026-07-01", "version": "2.10.0"}, "gpu_safe"),
+    ({"tier": "software", "since": "2026-07-30", "version": "2.9.9"}, "gpu_safe"),
+    ({"tier": "software", "since": "2026-07-30", "version": "2.10.0"}, "software"),
+])
+def test_software_retry(render_state, monkeypatch, state, expected):
+    import json
+    _reset_env(monkeypatch)
+    monkeypatch.setattr("pano_namer.desktop.__version__", "2.10.0")
+    render_state.write_text(json.dumps(state))
+    assert resolve_render_mode(render_state, "2026-07-31T00:00:00") == expected
+    if expected == "gpu_safe":
+        assert json.loads(render_state.read_text())["crashes"] == []
+
+
+@pytest.mark.parametrize("tier", ["gpu_safe", "software"])
+def test_explicit_mode_before_legacy_migration(render_state, monkeypatch, tier):
+    _reset_env(monkeypatch)
+    monkeypatch.setenv("PANOPRO_RENDER_MODE", tier)
+    render_state.write_text('{"mode": "software"}')
+    assert resolve_render_mode(render_state, "2026-07-31T00:00:00") == tier
 
 
 def test_configure_webengine_flags_per_mode(monkeypatch):

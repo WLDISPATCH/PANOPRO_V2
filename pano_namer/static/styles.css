@@ -43,7 +43,7 @@ body.is-busy {
 }
 
 .shell {
-  height: 100vh;
+  height: calc(100vh - var(--app-switcher-height));
   padding: 24px;
   display: flex;
   flex-direction: column;
@@ -843,7 +843,7 @@ button.secondary,
   border-radius: 0;
   border: 0;
   background: #000;
-  min-height: 100vh;
+  min-height: 100%;
 }
 
 .viewer-shell-compact {
@@ -1410,7 +1410,7 @@ button.danger {
 
   .shell {
     height: auto;
-    min-height: 100vh;
+    min-height: calc(100vh - var(--app-switcher-height));
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -1908,7 +1908,7 @@ button:disabled:hover {
 .app-modal-card {
   position: relative;
   width: min(480px, calc(100vw - 32px));
-  max-height: calc(100vh - 48px);
+  max-height: calc(100% - 48px);
   overflow: auto;
   display: flex;
   flex-direction: column;

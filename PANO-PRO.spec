@@ -6,10 +6,27 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 project_root = Path(SPECPATH).resolve()
+from pano_namer import __version__
+from PyInstaller.utils.win32.versioninfo import (
+    FixedFileInfo, StringFileInfo, StringStruct, StringTable, VarFileInfo, VarStruct, VSVersionInfo,
+)
+
+numbers = tuple(map(int, __version__.split("."))) + (0,)
+version_info = VSVersionInfo(
+    ffi=FixedFileInfo(filevers=numbers, prodvers=numbers, fileType=1),
+    kids=[StringFileInfo([StringTable("040904b0", [
+        StringStruct("CompanyName", "Inline Group Inc."), StringStruct("ProductName", "PANO PRO"),
+        StringStruct("FileDescription", "PANO PRO"), StringStruct("FileVersion", __version__),
+        StringStruct("ProductVersion", __version__),
+    ])]), VarFileInfo([VarStruct("Translation", [1033, 1200])])],
+)
 block_cipher = None
 
-datas = collect_data_files("pano_namer", includes=["static/*", "static/**/*"])
+datas = collect_data_files("pano_namer", includes=["static/*", "static/**/*", "assets/*"])
+datas += collect_data_files("sqladmin")
 hiddenimports = (
+    ["sqladmin", "sqlalchemy.orm", "wtforms", "passlib.context", "passlib.handlers.bcrypt"]
+    +
     collect_submodules("uvicorn")
     + collect_submodules("uvicorn.loops")
     + collect_submodules("uvicorn.protocols")
@@ -49,7 +66,8 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    icon=str(project_root / "inlinegroupinc_logo.ico"),
+    version=version_info,
+    icon=str(project_root / "pano_namer/assets/pano_pro.ico"),
 )
 
 coll = COLLECT(

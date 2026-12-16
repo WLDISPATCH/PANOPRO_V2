@@ -1,19 +1,27 @@
 from __future__ import annotations
 
+import errno
 import json
 import os
+import random
+import re
 import socket
+import sqlite3
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 from pano_namer import __version__
-from pano_namer.main import create_app
+from pano_namer.config import default_data_dir
+from pano_namer.desktop_downloads import download_filename
+from pano_namer.desktop_migration import migrate_data
 
-_DESKTOP_STATE_FILE = Path.home() / ".pano_namer_desktop_state.json"
-_DESKTOP_LOG_FILE = Path.home() / ".pano_namer_desktop.log"
+_APP_DIR = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local") / "PANO PRO"
+_DESKTOP_STATE_FILE = _APP_DIR / "desktop_state.json"
+_DESKTOP_LOG_FILE = _APP_DIR / "logs" / "desktop.log"
 
 
 def enable_crash_logging(log_path: Path = _DESKTOP_LOG_FILE) -> Path | None:
@@ -31,6 +39,7 @@ def enable_crash_logging(log_path: Path = _DESKTOP_LOG_FILE) -> Path | None:
     from datetime import datetime
 
     try:
+        log_path.parent.mkdir(parents=True, exist_ok=True)
         handle = log_path.open("a", encoding="utf-8", errors="replace")
         handle.write(
             f"\n=== PANO PRO v{__version__} started {datetime.now().isoformat(timespec='seconds')} pid={os.getpid()} ===\n"
@@ -212,7 +221,7 @@ def resolve_render_mode(
     state = _read_render_state(state_file)
     # Legacy hard software pin written by 2.8.x before tiers existed.
     if state.get("mode") == "software":
-        return "software"
+        state = {}
 
     # Only gpu_safe/software are auto tiers now. A stored full "gpu" (the old
     # default from <=2.8.1, or a stale value) migrates to the gpu_safe default.
@@ -220,7 +229,20 @@ def resolve_render_mode(
     if tier not in _AUTO_RENDER_TIERS:
         tier = "gpu_safe"
     if tier == "software":
-        return "software"
+        from datetime import UTC, datetime, timedelta
+
+        if state.get("manual"):
+            return "software"
+        try:
+            since = datetime.fromisoformat(state["since"]).astimezone(UTC)
+            elapsed = datetime.fromisoformat(now_iso).astimezone(UTC) - since
+            older_version = tuple(map(int, state["version"].split("."))) < tuple(map(int, __version__.split(".")))
+            if elapsed < timedelta(days=_CRASH_WINDOW_DAYS) and not older_version:
+                return "software"
+        except (KeyError, TypeError, AttributeError, ValueError):
+            pass  # Older releases did not record when or why software mode began.
+        tier = "gpu_safe"
+        state = {}
 
     raw = state.get("crashes")
     crashes = list(raw) if isinstance(raw, list) else []
@@ -235,7 +257,7 @@ def resolve_render_mode(
         tier = _next_render_tier(tier)
         crashes = []  # fresh window for the new tier
         if tier == "software":
-            _write_render_state(state_file, {"tier": "software", "crashes": []})
+            _write_render_state(state_file, {"tier": "software", "crashes": [], "since": now_iso, "version": __version__})
             return "software"
     _write_render_state(state_file, {"tier": tier, "running": now_iso, "crashes": crashes})
     return tier
@@ -314,10 +336,76 @@ def ensure_std_streams() -> None:
             setattr(sys, name, devnull)
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+def _desktop_port_in_use(error: OSError) -> bool:
+    return error.errno == errno.EADDRINUSE or getattr(error, "winerror", None) == 10048
+
+
+def _bind_loopback(port: int) -> socket.socket:
+    sock = socket.socket()
+    try:
+        if os.name == "nt":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(("127.0.0.1", port))
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def bind_desktop_socket(profile_dir: Path) -> tuple[socket.socket, bool]:
+    """Return a bound socket and whether the window needs temporary storage."""
+    port_file = profile_dir / "port"
+    missing = False
+    saved = None
+    try:
+        value = int(port_file.read_text(encoding="ascii"))
+        if 1 <= value <= 65535:
+            saved = value
+    except FileNotFoundError:
+        missing = True
+    except (OSError, ValueError):
+        pass
+
+    temporary = False
+    if saved is not None:
+        try:
+            return _bind_loopback(saved), False
+        except OSError as error:
+            temporary = _desktop_port_in_use(error)
+
+    # Windows can reserve blocks in the dynamic range after a reboot.
+    candidates = random.sample(range(20000, 40000), 21)
+    if saved in candidates:
+        candidates.remove(saved)
+    for port in candidates[:20]:
+        try:
+            sock = _bind_loopback(port)
+            break
+        except OSError as error:
+            last_error = error
+    else:
+        raise OSError("Could not bind any of 20 desktop ports in 20000-39999.") from last_error
+
+    if not temporary:
+        try:
+            profile_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=profile_dir, delete=False) as stream:
+                draft = Path(stream.name)
+                stream.write(str(port).encode("ascii"))
+            try:
+                if missing:
+                    # A simultaneous first launch may already own the saved origin.
+                    os.link(draft, port_file)
+                else:
+                    os.replace(draft, port_file)
+            finally:
+                draft.unlink(missing_ok=True)
+        except OSError:
+            # Even a read-only profile directory should allow a temporary launch.
+            temporary = True
+    return sock, temporary
 
 
 def wait_for_server(port: int, timeout: float = 30.0) -> bool:
@@ -336,10 +424,13 @@ def wait_for_server(port: int, timeout: float = 30.0) -> bool:
     return False
 
 
-def start_server(port: int) -> None:
+def start_server(sock: socket.socket) -> None:
     import uvicorn
 
-    uvicorn.run(create_app(), host="127.0.0.1", port=port, log_level="warning")
+    from pano_namer.main import app
+
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    server.run(sockets=[sock])
 
 
 def _load_last_picker_dir(state_file: Path = _DESKTOP_STATE_FILE) -> Path | None:
@@ -379,6 +470,22 @@ def _selection_directory(selection: list[str]) -> Path | None:
 def main() -> int:
     import atexit
 
+    import getpass
+    from PySide6.QtNetwork import QLocalServer, QLocalSocket
+
+    instance_name = "InlineGroup.PanoPro." + getpass.getuser()
+    def activate_existing():
+        client = QLocalSocket()
+        client.connectToServer(instance_name)
+        if not client.waitForConnected(500):
+            return False
+        client.write(b"activate")
+        client.flush()
+        client.disconnectFromServer()
+        return True
+
+    if activate_existing():
+        return 0
     ensure_std_streams()
     log_path = enable_crash_logging()
     if log_path is not None:
@@ -402,16 +509,16 @@ def main() -> int:
         except OSError:
             pass
 
-    from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
+    from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal, Slot
     from PySide6.QtWebChannel import QWebChannel
     from PySide6.QtGui import QDesktopServices
-    from PySide6.QtWebEngineCore import QWebEngineSettings
+    from PySide6.QtWebEngineCore import QWebEngineDownloadRequest, QWebEnginePage, QWebEngineProfile, QWebEngineSettings
+    from shiboken6 import delete
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
     desktop_dir = Path.home() / "Desktop"
     fallback_dir = desktop_dir if desktop_dir.exists() else Path.home()
-    current_dir = _load_last_picker_dir() or fallback_dir
 
     def pick_directories() -> list[str]:
         nonlocal current_dir
@@ -495,46 +602,226 @@ def main() -> int:
                 return
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(target)))
 
-    port = free_port()
-    server_thread = threading.Thread(target=start_server, args=(port,), daemon=True)
-    server_thread.start()
-    wait_for_server(port)
-
     # Qt recommends sharing GL contexts when QtWebEngine is used; without it
     # WebEngine can hit context conflicts on some drivers. Must be set before
     # the QApplication is created.
     QApplication.setAttribute(Qt.ApplicationAttribute.AA_ShareOpenGLContexts)
 
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("InlineGroup.PanoPro")
+    from PySide6.QtCore import QSettings
+    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtWidgets import QSplashScreen
+    from pano_namer.desktop_window import DesktopWindow
+
     app = QApplication(sys.argv)
+    instance = QLocalServer(app)
+    instance.setSocketOptions(QLocalServer.SocketOption.UserAccessOption)
+    if not instance.listen(instance_name):
+        if activate_existing():
+            return 0
+        QMessageBox.critical(None, "PANO PRO", f"{instance.errorString()}\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
+    assets = Path(__file__).parent / "assets"
+    app.setWindowIcon(QIcon(str(assets / "pano_pro.ico")))
+    splash = QSplashScreen(QPixmap(str(assets / "pano_pro.png")))
+    splash.show()
+    app.processEvents()
+    settings = QSettings("Inline Group Inc.", "PANO PRO")
+    os.environ.setdefault("PANOPRO_DATA_DIR", str(_APP_DIR / "data"))
+    checkout = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    try:
+        roots = [Path.cwd(), checkout]
+        hint = checkout / "legacy-checkout.txt"
+        if getattr(sys, "frozen", False) and hint.is_file():
+            roots.append(Path(hint.read_text(encoding="utf-8-sig").strip()))
+        migrated = migrate_data(default_data_dir(), roots)
+        old_state = Path.home() / ".pano_namer_desktop_state.json"
+        if not _DESKTOP_STATE_FILE.exists() and old_state.is_file():
+            _DESKTOP_STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _DESKTOP_STATE_FILE.write_bytes(old_state.read_bytes())
+    except (OSError, ValueError, sqlite3.Error) as error:
+        QMessageBox.critical(None, "PANO PRO", f"Could not initialize desktop data.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
+    current_dir = _load_last_picker_dir() or fallback_dir
+    profile_dir = default_data_dir() / "webengine"
+    try:
+        sock, temporary = bind_desktop_socket(profile_dir)
+    except OSError as error:
+        QMessageBox.critical(None, "PANO PRO", f"Could not open the desktop server.\n{error}\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
+    port = sock.getsockname()[1]
+    threading.Thread(target=start_server, args=(sock,), daemon=True).start()
+    if not wait_for_server(port):
+        QMessageBox.critical(None, "PANO PRO", f"The desktop server did not start.\nLog: {_DESKTOP_LOG_FILE}")
+        return 1
+
     view = QWebEngineView()
-    channel = QWebChannel(view.page())
+    profile = view.page().profile()
+    named_profile = None
+    if temporary or profile.isOffTheRecord():
+        if temporary:
+            # A concurrent window must not open the normal Chromium storage directory.
+            named_profile = QWebEngineProfile(app)
+        else:
+            named_profile = QWebEngineProfile("PanoPro", app)
+            named_profile.setPersistentStoragePath(str(profile_dir / "storage"))
+            named_profile.setCachePath(str(profile_dir / "cache"))
+        profile = named_profile
+        view.setPage(QWebEnginePage(profile, view))
+    window = DesktopWindow(view, settings, default_data_dir(), _DESKTOP_LOG_FILE)
+
+    def activate_window():
+        while instance.hasPendingConnections():
+            instance.nextPendingConnection().deleteLater()
+        if window.isMinimized():
+            window.setWindowState(window.windowState() & ~Qt.WindowState.WindowMinimized)
+        window.raise_()
+        window.activateWindow()
+
+    instance.newConnection.connect(activate_window)
+    page = view.page()
+    def finish_splash(_ok):
+        splash.finish(window)
+        page.loadFinished.disconnect(finish_splash)
+    page.loadFinished.connect(finish_splash)
+    channel = QWebChannel(page)
     bridge = DesktopBridge()
     channel.registerObject("desktopBridge", bridge)
-    view.page().setWebChannel(channel)
+    page.setWebChannel(channel)
 
     # HTML5 Fullscreen API support. QtWebEngine ignores element.requestFullscreen()
     # unless the setting is enabled AND the page's fullScreenRequested signal is
     # accepted, so the 360 viewer's "Full Screen" button did nothing in the
     # desktop app (it worked in a plain browser). Accept the request and drive
     # the window in/out of fullscreen to match. toggleOn() is true when entering.
-    view.page().settings().setAttribute(
+    page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )
 
     def _handle_fullscreen_request(request) -> None:
         request.accept()
-        if request.toggleOn():
-            view.showFullScreen()
+        window.set_fullscreen(request.toggleOn())
+
+    page.fullScreenRequested.connect(_handle_fullscreen_request)
+
+    title = f"PANO PRO v{__version__}"
+    if render_mode == "software":
+        title += " · safe graphics (360 view off)"
+    window.setWindowTitle(title)
+    title_timer = QTimer(view)
+    title_timer.setSingleShot(True)
+    title_timer.timeout.connect(lambda: window.setWindowTitle(title))
+    pending: set[Path] = set()
+
+    def notify(text: str) -> None:
+        window.setWindowTitle(f"{title} - {text}")
+        title_timer.start(6000)
+
+    graphics = window.view_menu.addMenu("Graphics")
+    graphics.addAction(f"Current mode: {render_mode}").setEnabled(False)
+
+    def select_graphics(tier: str) -> None:
+        preference = {"tier": tier, "crashes": []}
+        if tier == "software":
+            preference["manual"] = True
+        _write_render_state(_RENDER_STATE_FILE, preference)
+        notify("Restart PANO PRO to apply the graphics change.")
+
+    graphics.addAction("Try GPU graphics on next start", lambda: select_graphics("gpu_safe"))
+    graphics.addAction("Use safe software graphics on next start", lambda: select_graphics("software"))
+    last_saved = None
+    reveal = window.file_menu.addAction("Show last saved file", lambda: bridge.openPath(str(last_saved), "reveal"))
+    window.file_menu.insertAction(window.exit_action, reveal)
+    reveal.setEnabled(False)
+    previous_export = None
+    choosing_image = None
+    deferred_json = None
+
+    def download_requested(request: QWebEngineDownloadRequest) -> None:
+        nonlocal previous_export, choosing_image, deferred_json
+        suggested = Path(request.suggestedFileName()).name
+        name = Path(suggested)
+        if (choosing_image and name.suffix.lower() == ".json" and name.stem == choosing_image[0]
+                and time.monotonic() - choosing_image[1] <= 3):
+            # A native file dialog runs a nested event loop. Qt requires a decision
+            # before returning from this signal, so replay the sidecar after Save As.
+            deferred_json = (request.url(), suggested)
+            request.cancel()
+            return
+        paired = (previous_export is not None and name.suffix.lower() == ".json"
+                  and name.stem == previous_export[0] and time.monotonic() - previous_export[1] <= 3)
+        if paired:
+            first = previous_export[2]
+            previous_export = None
+            if first is None:
+                request.cancel()
+                return
+            directory = first.parent
+            filename = download_filename(first.stem + name.suffix,
+                                         lambda n: (directory / n) in pending or (directory / n).exists())
+            path = directory / filename
         else:
-            view.showNormal()
+            previous_export = None
+            downloads = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation)
+            directory = Path(settings.value("saveFolder") or downloads or Path.home() / "Downloads")
+            filename = download_filename(suggested, lambda n: (directory / n) in pending or (directory / n).exists())
+            if name.suffix.lower() in {".jpg", ".jpeg"}:
+                choosing_image = (name.stem, time.monotonic())
+            chosen, _ = QFileDialog.getSaveFileName(window, "Save As", str(directory / filename),
+                                                    f"{name.suffix[1:].upper()} files (*{name.suffix})" if name.suffix else "All files (*)")
+            path = Path(chosen) if chosen else None
+            if name.suffix.lower() in {".jpg", ".jpeg"}:
+                choosing_image = None
+                previous_export = (name.stem, time.monotonic(), path)
+                replay = deferred_json
+                deferred_json = None
+                if path and replay:
+                    page.download(*replay)
+            if path is None:
+                request.cancel()
+                return
+            settings.setValue("saveFolder", str(path.parent))
+        pending.add(path)
+        request.setDownloadDirectory(str(path.parent))
+        request.setDownloadFileName(path.name)
 
-    view.page().fullScreenRequested.connect(_handle_fullscreen_request)
+        def finished() -> None:
+            nonlocal last_saved
+            pending.discard(path)
+            if request.state() == QWebEngineDownloadRequest.DownloadState.DownloadCompleted:
+                last_saved = path
+                reveal.setEnabled(True)
+                notify(f"Saved {path}")
+            elif request.state() == QWebEngineDownloadRequest.DownloadState.DownloadInterrupted:
+                notify(f"Download failed: {request.interruptReasonString()}")
+            request.deleteLater()
 
-    view.setWindowTitle(f"PANO PRO v{__version__}")
-    view.resize(1440, 960)
-    view.load(QUrl(f"http://127.0.0.1:{port}/"))
-    view.show()
-    return app.exec()
+        request.isFinishedChanged.connect(finished)
+        request.accept()
+
+    def report_requested(request):
+        url = request.requestedUrl()
+        if (url.scheme() == "http" and url.host() == "127.0.0.1" and url.port() == port
+                and re.fullmatch(r"/api/collections/\d+/report\.(csv|pdf)", url.path())):
+            page.download(url)
+
+    page.newWindowRequested.connect(report_requested)
+    profile.downloadRequested.connect(download_requested)
+    view.load(QUrl(f"http://127.0.0.1:{port}/?render={render_mode}"))
+    window.show()
+    if migrated:
+        notify(f"Data now lives in {default_data_dir()}. The original folder remains as a backup.")
+    if temporary:
+        notify("Temporary window: settings saved here won't carry over.")
+    try:
+        return app.exec()
+    finally:
+        # The view owns the page. Flush the disk profile after its page is gone.
+        delete(window)
+        if named_profile is not None:
+            delete(named_profile)
 
 
 if __name__ == "__main__":

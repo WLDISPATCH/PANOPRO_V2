@@ -9,3 +9,5 @@ node_modules/
 .env
 _release/
 installer/pano_pro.ico
+pano_overlays/node_modules/
+pano_overlays/dist/

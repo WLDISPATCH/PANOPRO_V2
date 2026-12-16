@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -7,7 +8,7 @@ FIXED_CRS = "EPSG:26912"
 
 
 def default_data_dir() -> Path:
-    return (Path.cwd() / ".pano_namer_data").resolve()
+    return Path(os.environ.get("PANOPRO_DATA_DIR") or Path.cwd() / ".pano_namer_data").resolve()
 
 
 @dataclass(slots=True)
