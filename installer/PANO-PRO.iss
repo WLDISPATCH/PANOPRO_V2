@@ -1,6 +1,6 @@
 #define MyAppName "PANO PRO"
 #ifndef AppVersion
-  #define AppVersion "2.10.0"
+  #define AppVersion "3.0.0"
 #endif
 #define MyAppPublisher "Inline Group Inc."
 #define MyAppURL "https://inlinegroupinc.ca"

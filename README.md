@@ -25,7 +25,7 @@ The source lives in `pano_overlays/`. To rebuild the bundled section, run `.\scr
 
 ## Install
 
-Run `PANO-PRO-Setup-2.10.0.exe` and launch **PANO PRO** from the Start menu. Windows SmartScreen may warn because the installer is unsigned. For a trusted copy, choose **More info ? Run anyway**. Run a newer Setup to update. Desktop data stays in `%LOCALAPPDATA%\PANO PRO\data` across upgrades and uninstall. If you have a legacy checkout, launch the updated desktop app once from that checkout before using the Start menu shortcut. It copies the old data and keeps the original as a backup. Python is only required on development machines.
+Run `PANO-PRO-Setup-3.0.0.exe` and launch **PANO PRO** from the Start menu. Windows SmartScreen may warn because the installer is unsigned. For a trusted copy, choose **More info → Run anyway**. Run a newer Setup to update. Desktop data stays in `%LOCALAPPDATA%\PANO PRO\data` across upgrades and uninstall. If you have a legacy checkout, launch the updated desktop app once from that checkout before using the Start menu shortcut. It copies the old data and keeps the original as a backup. Python is only required on development machines.
 
 ## Development machines
 
@@ -175,7 +175,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1
 That produces:
 
 - `dist\PANO-PRO\`
-- `dist\PANO-PRO-v2.10.0-windows.zip`
+- `dist\PANO-PRO-v3.0.0-windows.zip`
 
 Windows installer, if Inno Setup 6 is installed:
 
@@ -185,7 +185,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build_release.ps1 -Installer
 
 That also produces:
 
-- `dist\installer\PANO-PRO-Setup-2.10.0.exe`
+- `dist\installer\PANO-PRO-Setup-3.0.0.exe`
 
 Notes:
 
