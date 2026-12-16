@@ -21,5 +21,5 @@ REM errors and tracebacks stay visible in this window.
 "%PANOPRO_PY%" -m pano_namer.desktop
 
 echo.
-echo PANO PRO v2 exited. If there was an error, it should be shown above.
+echo PANO PRO V3 exited. If there was an error, it should be shown above.
 pause
