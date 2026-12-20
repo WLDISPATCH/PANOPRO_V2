@@ -1,4 +1,4 @@
-"""View menu behaviour of the desktop window, driven offscreen with a fake web view."""
+"""View menu behaviour of the desktop window, driven offscreen with the fake web view from conftest.py."""
 
 from __future__ import annotations
 
@@ -6,73 +6,16 @@ import pytest
 
 pytest.importorskip("PySide6.QtWidgets")
 
-from PySide6.QtCore import QPoint  # noqa: E402
-from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
+from PySide6.QtCore import QPoint, QSettings  # noqa: E402
 
 from pano_namer.desktop_window import PANO_OVERLAYS_OFF_JS, DesktopWindow  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def qapp():
-    app = QApplication.instance()
-    if app is None:
-        with pytest.MonkeyPatch.context() as patch:
-            patch.setenv("QT_QPA_PLATFORM", "offscreen")
-            app = QApplication([])
-    return app
-
-
-class FakePage:
-    """Records scripts; like QtWebEngine, answers arrive later (see answer())."""
-
-    def __init__(self):
-        self.off = False
-        self.scripts = []
-        self.callbacks = []
-
-    def runJavaScript(self, script, world_id=0, callback=None):
-        self.scripts.append(script)
-        if callback is not None:
-            self.callbacks.append(callback)
-
-    def answer(self):
-        callbacks, self.callbacks = self.callbacks, []
-        for callback in callbacks:
-            callback(self.off)
-
-
-class FakeView(QWidget):
-    def __init__(self):
-        super().__init__()
-        self.fake_page = FakePage()
-        self.zoom = 1.0
-
-    def page(self):
-        return self.fake_page
-
-    def zoomFactor(self):
-        return self.zoom
-
-    def setZoomFactor(self, value):
-        self.zoom = value
-
-    def reload(self):
-        pass
-
-
-class FakeSettings:
-    def value(self, key, default=None, type=None):
-        return default
-
-    def setValue(self, key, value):
-        pass
-
-
 @pytest.fixture
-def window(qapp, tmp_path):
-    view = FakeView()
-    window = DesktopWindow(view, FakeSettings(), tmp_path, tmp_path / "logs" / "desktop.log")
-    yield window, view.fake_page
+def window(fake_view, tmp_path):
+    settings = QSettings(str(tmp_path / "desktop.ini"), QSettings.Format.IniFormat)
+    window = DesktopWindow(fake_view, settings, tmp_path, tmp_path / "logs" / "desktop.log")
+    yield window, fake_view.page()
     window.view_menu.hide()
     window.deleteLater()
 
@@ -93,10 +36,9 @@ def test_pano_overlays_menu_entry_switches_section(window):
 
 def test_pano_overlays_menu_entry_greyed_out_while_switched_off(window):
     window, page = window
-    page.off = True
     open_view_menu(window)
     assert page.scripts[-1] == PANO_OVERLAYS_OFF_JS
-    page.answer()
+    page.answer(True)  # switched off
     assert not window.pano_overlays_action.isEnabled()
     # Closing the menu re-arms Ctrl+2; the page itself ignores it while off.
     window.view_menu.hide()
@@ -106,14 +48,13 @@ def test_pano_overlays_menu_entry_greyed_out_while_switched_off(window):
 def test_pano_overlays_menu_entry_enabled_while_switched_on(window):
     window, page = window
     open_view_menu(window)
-    page.answer()
+    page.answer(False)
     assert window.pano_overlays_action.isEnabled()
 
 
 def test_late_answer_after_menu_closed_keeps_shortcut_live(window):
     window, page = window
-    page.off = True
     open_view_menu(window)
     window.view_menu.hide()
-    page.answer()
+    page.answer(True)  # switched off
     assert window.pano_overlays_action.isEnabled()

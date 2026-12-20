@@ -1,64 +1,12 @@
 """Full screen in the desktop window: Esc and F11 leave it, and the page follows.
 
-Runs Qt offscreen with a stand-in for the web view. It never starts the desktop app.
+Runs Qt offscreen with the stand-in web view from conftest.py. It never starts the desktop app.
 """
-import subprocess
-import sys
-from unittest.mock import MagicMock
-
 import pytest
 
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 from PySide6.QtCore import QEvent, QSettings, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-
-_app = None
-
-
-def _offscreen_qt_starts() -> bool:
-    # A Qt platform plugin that fails to load aborts the process, so try it apart first.
-    code = "from PySide6.QtWidgets import QApplication; QApplication(['probe', '-platform', 'offscreen'])"
-    try:
-        return subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=60).returncode == 0
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-
-
-@pytest.fixture(scope="module")
-def qapp():
-    global _app
-    _app = QtWidgets.QApplication.instance()
-    if _app is None:
-        if not _offscreen_qt_starts():
-            pytest.skip("Qt cannot start offscreen here")
-        _app = QtWidgets.QApplication(["pytest", "-platform", "offscreen"])
-    return _app
-
-
-class FakeView(QtWidgets.QWidget):
-    """Stands in for QWebEngineView: a focusable widget with a mocked page."""
-
-    def __init__(self):
-        super().__init__()
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.web_page = MagicMock()
-        self.keys = []
-        self.zoom = 1.0
-
-    def page(self):
-        return self.web_page
-
-    def zoomFactor(self):
-        return self.zoom
-
-    def setZoomFactor(self, value):
-        self.zoom = value
-
-    def reload(self):
-        pass
-
-    def keyPressEvent(self, event):
-        self.keys.append(event.key())
 
 
 class FakeRequest:
@@ -76,11 +24,11 @@ class FakeRequest:
 
 
 @pytest.fixture
-def window(qapp, tmp_path):
+def window(fake_view, tmp_path):
     from pano_namer.desktop_window import DesktopWindow
 
     settings = QSettings(str(tmp_path / "desktop.ini"), QSettings.Format.IniFormat)
-    win = DesktopWindow(FakeView(), settings, tmp_path, tmp_path / "desktop.log")
+    win = DesktopWindow(fake_view, settings, tmp_path, tmp_path / "desktop.log")
     win.show()
     win.activateWindow()
     assert QTest.qWaitForWindowActive(win)
@@ -154,21 +102,21 @@ def test_leaving_full_screen_takes_the_page_out_of_element_fullscreen(window, le
         press(window, Qt.Key.Key_Escape if leave == "escape" else Qt.Key.Key_F11)
     assert not window.isFullScreen()
     assert window.menuBar().isVisible()
-    page.triggerAction.assert_called_once_with(page.WebAction.ExitFullScreen)
+    assert page.actions == [page.WebAction.ExitFullScreen]
     # The page then reports that it left: the window stays put, nothing loops.
     window.handle_page_fullscreen_request(FakeRequest(False))
     assert not window.isFullScreen() and not window.page_fullscreen
-    page.triggerAction.assert_called_once()
+    assert page.actions == [page.WebAction.ExitFullScreen]
 
 
 def test_page_exit_reported_during_trigger_does_not_recurse(window):
     page = window.view.page()
     # As if Qt emitted fullScreenRequested(False) from inside triggerAction.
-    page.triggerAction.side_effect = lambda action: window.handle_page_fullscreen_request(FakeRequest(False))
+    page.on_action = lambda action: window.handle_page_fullscreen_request(FakeRequest(False))
     window.handle_page_fullscreen_request(FakeRequest(True))
     press(window, Qt.Key.Key_Escape)
     assert not window.isFullScreen() and not window.page_fullscreen
-    page.triggerAction.assert_called_once()
+    assert page.actions == [page.WebAction.ExitFullScreen]
 
 
 def test_page_leaving_element_fullscreen_restores_the_window(window):
@@ -177,7 +125,7 @@ def test_page_leaving_element_fullscreen_restores_the_window(window):
     window.handle_page_fullscreen_request(FakeRequest(False))
     assert not window.isFullScreen()
     assert window.menuBar().isVisible()
-    page.triggerAction.assert_not_called()
+    assert page.actions == []
 
 
 def test_hint_shows_on_entering_and_hides_on_leaving(window):
