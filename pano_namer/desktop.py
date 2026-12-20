@@ -698,15 +698,12 @@ def main() -> int:
     # accepted, so the 360 viewer's "Full Screen" button did nothing in the
     # desktop app (it worked in a plain browser). Accept the request and drive
     # the window in/out of fullscreen to match. toggleOn() is true when entering.
+    # The window remembers the page is in element fullscreen, so leaving by Esc,
+    # F11 or the menu takes the page out of it too.
     page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )
-
-    def _handle_fullscreen_request(request) -> None:
-        request.accept()
-        window.set_fullscreen(request.toggleOn())
-
-    page.fullScreenRequested.connect(_handle_fullscreen_request)
+    page.fullScreenRequested.connect(window.handle_page_fullscreen_request)
 
     title = f"PANO PRO v{__version__}"
     if render_mode == "software":

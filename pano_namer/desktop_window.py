@@ -1,10 +1,13 @@
 from pathlib import Path
 
-from PySide6.QtCore import QUrl
-from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox
+from PySide6.QtCore import QEvent, Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtWidgets import QApplication, QLabel, QMainWindow, QMessageBox
 
 from pano_namer import __version__
+
+FULLSCREEN_HINT = "Press Esc or F11 to exit full screen"
+FULLSCREEN_HINT_MS = 3000
 
 
 class DesktopWindow(QMainWindow):
@@ -13,6 +16,26 @@ class DesktopWindow(QMainWindow):
         self.view = view
         self.settings = settings
         self.was_maximized = False
+        # The page's HTML5 element fullscreen (the 360 viewer's Full Screen button).
+        # QWebEnginePage has no getter, so handle_page_fullscreen_request tracks it.
+        self.page_fullscreen = False
+        self._fullscreen_ui = False
+        # Esc leaves full screen. It is enabled only while full screen, so otherwise
+        # Esc still reaches the page, where modals and dialogs close on it.
+        self.exit_fullscreen_action = QAction("Exit full screen", self)
+        self.exit_fullscreen_action.setShortcut("Esc")
+        self.exit_fullscreen_action.setEnabled(False)
+        self.exit_fullscreen_action.triggered.connect(lambda: self.set_fullscreen(False))
+        self.addAction(self.exit_fullscreen_action)
+        self.fullscreen_hint = QLabel(FULLSCREEN_HINT, self)
+        self.fullscreen_hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.fullscreen_hint.setStyleSheet(
+            "background: rgba(15, 23, 42, 200); color: white; border-radius: 8px; padding: 8px 18px;")
+        self.fullscreen_hint.hide()
+        self.fullscreen_hint_timer = QTimer(self)
+        self.fullscreen_hint_timer.setSingleShot(True)
+        self.fullscreen_hint_timer.setInterval(FULLSCREEN_HINT_MS)
+        self.fullscreen_hint_timer.timeout.connect(self.fullscreen_hint.hide)
         self.setCentralWidget(view)
         self.resize(1440, 960)
         if geometry := settings.value("geometry"):
@@ -33,6 +56,10 @@ class DesktopWindow(QMainWindow):
             action = menu.addAction(name, lambda checked=False, delta=amount: self.zoom(delta))
             action.setShortcut(key)
         menu.addAction("Full screen", lambda: self.set_fullscreen(not self.isFullScreen())).setShortcut("F11")
+        # Full screen hides the menu bar, and Qt ignores the shortcuts of actions whose
+        # only widget is hidden. Owning them on the window too keeps F11 (and the other
+        # View shortcuts) working there.
+        self.addActions(menu.actions())
         self.help_menu = help_menu = self.menuBar().addMenu("&Help")
         help_menu.addAction("About PANO PRO", lambda: QMessageBox.about(
             self, "About PANO PRO", f"PANO PRO v{__version__}\nData: {data}\nLog: {log}"))
@@ -46,7 +73,6 @@ class DesktopWindow(QMainWindow):
     def set_fullscreen(self, enabled):
         if enabled == self.isFullScreen():
             return
-        self.menuBar().setVisible(not enabled)
         if enabled:
             self.was_maximized = self.isMaximized()
             self.showFullScreen()
@@ -54,6 +80,50 @@ class DesktopWindow(QMainWindow):
             self.showMaximized()
         else:
             self.showNormal()
+
+    def handle_page_fullscreen_request(self, request):
+        """The page entered or left HTML5 element fullscreen; the window follows."""
+        request.accept()
+        self.page_fullscreen = request.toggleOn()
+        self.set_fullscreen(self.page_fullscreen)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange:
+            self._sync_fullscreen()
+
+    def _sync_fullscreen(self):
+        """Match the menu bar, Esc, hint and page to the window, however its state changed."""
+        full = self.isFullScreen()
+        if full == self._fullscreen_ui:
+            return
+        self._fullscreen_ui = full
+        self.menuBar().setVisible(not full)
+        self.exit_fullscreen_action.setEnabled(full)
+        if full:
+            self._place_fullscreen_hint()
+            self.fullscreen_hint.show()
+            self.fullscreen_hint_timer.start()
+            return
+        self.fullscreen_hint_timer.stop()
+        self.fullscreen_hint.hide()
+        if self.page_fullscreen:
+            # Left by Esc, F11 or the menu: take the page out of element fullscreen too.
+            # The page's follow-up exit request then finds the window already restored.
+            self.page_fullscreen = False
+            page = self.view.page()
+            page.triggerAction(page.WebAction.ExitFullScreen)
+
+    def _place_fullscreen_hint(self):
+        hint = self.fullscreen_hint
+        hint.adjustSize()
+        hint.move((self.width() - hint.width()) // 2, 24)
+        hint.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if not self.fullscreen_hint.isHidden():
+            self._place_fullscreen_hint()
 
     def closeEvent(self, event):
         if self.isFullScreen():
