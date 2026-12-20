@@ -906,7 +906,7 @@ def refresh_pending_photo_matches(conn: sqlite3.Connection, project_id: int) -> 
         """,
         (project_id,),
     ).fetchall()
-    for plan in plan_renames([dict(row) for row in joined_rows]):
+    for plan in plan_renames([dict(row) for row in joined_rows], conn, project_id):
         conn.execute(
             "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
             (plan.final_name, utc_now(), plan.photo_id),
@@ -1299,7 +1299,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         with db.connect() as conn:
             fetch_project(conn, project_id)
             rows = fetch_pending_photo_rows(conn, project_id, payload.photo_ids)
-        return preview_renames([dict(row) for row in rows])
+            return preview_renames([dict(row) for row in rows], conn, project_id)
 
     @app.put(
         "/api/projects/{project_id}/photos/{photo_id}", response_model=PhotoResponse

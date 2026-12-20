@@ -1,12 +1,20 @@
 from __future__ import annotations
 
+import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
-from pano_namer.services.common import slugify_filename_stem
+from pano_namer.services.name_sequences import (
+    UsedNames,
+    area_slug,
+    canonical_capture_date,
+    first_free_sequence,
+    pending_reservations_by_photo,
+    sequence_filename,
+    stored_next_sequence,
+)
 
 
 @dataclass(slots=True)
@@ -19,8 +27,12 @@ class RenamePlanItem:
     reservation_id: int | None = None
 
 
-def preview_renames(photo_rows: list[dict]) -> dict[str, list[dict] | dict[str, int]]:
-    plans = plan_renames(photo_rows)
+def preview_renames(
+    photo_rows: list[dict],
+    conn: sqlite3.Connection | None = None,
+    project_id: int | None = None,
+) -> dict[str, list[dict] | dict[str, int]]:
+    plans = plan_renames(photo_rows, conn, project_id)
     plan_lookup = {plan.photo_id: plan for plan in plans}
     preview_rows: list[dict] = []
     planned_count = 0
@@ -78,41 +90,89 @@ def preview_renames(photo_rows: list[dict]) -> dict[str, list[dict] | dict[str, 
 
 
 def build_filename(capture_ts: str, area_name: str, sequence: int, extension: str) -> str:
-    stamp = datetime.fromisoformat(capture_ts).strftime("%y%m%d")
-    area = slugify_filename_stem(area_name)
-    return f"{stamp}_{area}_{sequence:03d}{extension.lower()}"
+    return sequence_filename(capture_ts, area_name, sequence, extension)
 
 
-def plan_renames(photo_rows: list[dict]) -> list[RenamePlanItem]:
-    groups: dict[str, list[dict]] = defaultdict(list)
+def plan_renames(
+    photo_rows: list[dict],
+    conn: sqlite3.Connection | None = None,
+    project_id: int | None = None,
+) -> list[RenamePlanItem]:
+    """Plan the names pending panos will get on export, without reserving any.
+
+    Panos are numbered per (capture date, area), like the export allocator in
+    ``reservations.reserve_filenames_for_photos``. Given a connection and
+    project, each group continues from the project's stored counter, skips
+    names the project already reserved or applied, and photos that already
+    hold an active reservation show that name. Without them each group starts
+    at 001. Files already in the folder and names planned earlier in this
+    batch are skipped either way. Nothing is written to the database.
+    """
+    use_db = conn is not None and project_id is not None
+    reserved_by_photo = pending_reservations_by_photo(conn, project_id) if use_db else {}
+    used_names = UsedNames(conn, project_id) if use_db else None
+
+    plans: list[RenamePlanItem] = []
+    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in photo_rows:
         if row.get("error") or not row.get("capture_ts") or not row.get("area_name"):
             continue
-        stamp = datetime.fromisoformat(row["capture_ts"]).strftime("%y%m%d")
-        groups[stamp].append(row)
+        reservation = reserved_by_photo.get(row.get("id"))
+        if reservation is not None:
+            source_path = Path(row["original_path"]).resolve()
+            plans.append(
+                RenamePlanItem(
+                    photo_id=row["id"],
+                    source_path=source_path,
+                    original_path=source_path,
+                    target_path=Path(reservation["target_path"]),
+                    final_name=reservation["final_filename"],
+                )
+            )
+            continue
+        groups[(canonical_capture_date(row["capture_ts"]), area_slug(row["area_name"]))].append(row)
 
     existing_by_dir: dict[Path, set[str]] = defaultdict(set)
     source_paths = {Path(row["original_path"]).resolve() for row in photo_rows if row.get("original_path")}
-    for path in source_paths:
-        if path.parent.exists():
-            existing_by_dir[path.parent] = {child.name for child in path.parent.iterdir()}
+    for parent in {path.parent for path in source_paths}:
+        if parent.exists():
+            existing_by_dir[parent] = {child.name for child in parent.iterdir()}
+    planned_targets = {plan.target_path for plan in plans}
 
-    plans: list[RenamePlanItem] = []
-    for _, rows in groups.items():
-        rows.sort(key=lambda item: (item["capture_ts"], item["original_path"]))
-        sequence = 1
+    for capture_date, scoped_area_slug in sorted(groups):
+        rows = groups[(capture_date, scoped_area_slug)]
+        rows.sort(key=lambda item: (item["capture_ts"], item["original_path"], item.get("id") or 0))
+        sequence = (
+            stored_next_sequence(conn, project_id, capture_date, scoped_area_slug) if use_db else 1
+        )
         for row in rows:
             source_path = Path(row["original_path"]).resolve()
-            while True:
-                candidate = build_filename(row["capture_ts"], row["area_name"], sequence, source_path.suffix)
-                target_path = source_path.with_name(candidate)
-                occupied = candidate in existing_by_dir[source_path.parent]
-                planned_duplicate = any(plan.target_path == target_path for plan in plans)
-                occupied_by_source = target_path in source_paths
-                if target_path == source_path or (not planned_duplicate and (not occupied or occupied_by_source)):
-                    break
-                sequence += 1
-            existing_by_dir[source_path.parent].add(candidate)
+            existing_names = existing_by_dir[source_path.parent]
+
+            def target_blocked(
+                candidate: str,
+                target_path: Path,
+                source_path: Path = source_path,
+                existing_names: set[str] = existing_names,
+            ) -> bool:
+                # A file already in the folder blocks the name unless it is
+                # another photo in this batch that is about to be renamed.
+                if target_path == source_path:
+                    return False
+                if target_path in planned_targets:
+                    return True
+                return candidate in existing_names and target_path not in source_paths
+
+            sequence, candidate, target_path = first_free_sequence(
+                used_names,
+                row["capture_ts"],
+                row["area_name"],
+                source_path,
+                sequence,
+                target_blocked,
+            )
+            existing_names.add(candidate)
+            planned_targets.add(target_path)
             plans.append(
                 RenamePlanItem(
                     photo_id=row["id"],

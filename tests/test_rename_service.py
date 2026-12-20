@@ -35,7 +35,7 @@ class RenameServiceTests(unittest.TestCase):
 
         self.assertEqual([plan.final_name for plan in plans], ["260314_LOT_1_002.jpg", "260314_LOT_1_003.jpg"])
 
-    def test_plan_renames_sequences_by_day_across_areas(self) -> None:
+    def test_plan_renames_sequences_by_day_and_area(self) -> None:
         TEST_TMP_ROOT.mkdir(exist_ok=True)
         directory = TEST_TMP_ROOT / f"rename_{uuid4().hex}"
         directory.mkdir(exist_ok=True)
@@ -59,9 +59,9 @@ class RenameServiceTests(unittest.TestCase):
             [plan.final_name for plan in plans],
             [
                 "260310_AREA_A_001.jpg",
-                "260310_AREA_B_002.jpg",
+                "260310_AREA_B_001.jpg",
                 "260312_AREA_A_001.jpg",
-                "260312_AREA_B_002.jpg",
+                "260312_AREA_B_001.jpg",
             ],
         )
 

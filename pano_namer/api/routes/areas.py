@@ -165,7 +165,7 @@ def refresh_pending_photo_matches(conn: sqlite3.Connection, project_id: int) -> 
         """,
         (project_id,),
     ).fetchall()
-    for plan in plan_renames([dict(row) for row in joined_rows]):
+    for plan in plan_renames([dict(row) for row in joined_rows], conn, project_id):
         conn.execute(
             "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
             (plan.final_name, utc_now(), plan.photo_id),
