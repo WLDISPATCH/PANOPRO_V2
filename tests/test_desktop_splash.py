@@ -3,6 +3,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -13,10 +14,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "pano_namer"
 SPLASH = PACKAGE / "assets" / "pano_pro_splash.png"
+ICON = PACKAGE / "assets" / "pano_pro.ico"
 
 # Runs in a fresh process: a Qt platform plugin that cannot start aborts the process instead of raising.
 _QT_PROBE = r"""
-import json, sys
+import json, runpy, sys
 from pathlib import Path
 from PySide6.QtCore import QRect
 from PySide6.QtWidgets import QApplication, QSplashScreen
@@ -37,6 +39,15 @@ def describe(pixmap):
     return {"null": pixmap.isNull(), "alpha": pixmap.hasAlpha(), "ratio": pixmap.devicePixelRatio(),
             "pixels": [pixmap.width(), pixmap.height()], "logical": [size.width(), size.height()]}
 
+def frozen_entry(entry):
+    # As installed, desktop.py is PyInstaller's entry script at <_MEIPASS>/desktop.py, outside the
+    # package. Load a copy placed like that (not as __main__, so main() never runs) and show its splash.
+    sys.frozen, sys._MEIPASS = True, str(entry.parent)
+    splash = runpy.run_path(str(entry), run_name="frozen_entry_probe")["show_splash"](app)
+    icon = app.windowIcon()
+    return {"splash": describe(splash.pixmap()), "window": [splash.width(), splash.height()],
+            "icon_null": icon.isNull(), "icon_sizes": sorted(size.width() for size in icon.availableSizes())}
+
 asset = Path(sys.argv[1])
 primary = app.primaryScreen()
 pixmap = splash_pixmap(asset, primary)
@@ -49,6 +60,7 @@ print(json.dumps({
     "fractional": describe(splash_pixmap(asset, Screen(1.5, 860))),
     "short": describe(splash_pixmap(asset, Screen(1.25, 400))),
     "missing": describe(splash_pixmap(asset.with_name("missing-splash.png"), Screen(2.0, 1040))),
+    "frozen_entry": frozen_entry(Path(sys.argv[2])),
 }))
 """
 
@@ -67,10 +79,20 @@ def test_splash_asset_is_sharp_but_small():
     assert SPLASH.stat().st_size < 300_000
 
 
-def test_desktop_uses_splash_logo_and_keeps_ico_for_windows():
-    source = (PACKAGE / "desktop.py").read_text(encoding="utf-8")
-    assert 'splash_pixmap(assets / "pano_pro_splash.png"' in source
-    assert 'QIcon(str(assets / "pano_pro.ico"))' in source
+def _ico_sizes(path: Path) -> list[int]:
+    data = path.read_bytes()
+    reserved, kind, count = struct.unpack("<HHH", data[:6])
+    assert (reserved, kind) == (0, 1)
+    return sorted(data[6 + 16 * index] or 256 for index in range(count))
+
+
+def test_asset_path_finds_the_splash_logo_and_windows_icon_in_the_package():
+    pytest.importorskip("PySide6.QtGui")
+    from pano_namer.desktop_splash import asset_path
+
+    assert asset_path("pano_pro_splash.png") == SPLASH.resolve()
+    assert asset_path("pano_pro.ico") == ICON.resolve()
+    assert asset_path("pano_pro.ico").is_file()
 
 
 def _spec_package_data_includes() -> list[str]:
@@ -89,11 +111,14 @@ def test_frozen_build_bundles_splash_logo():
 
 
 @pytest.fixture(scope="module")
-def qt_splash():
+def qt_splash(tmp_path_factory):
+    entry = tmp_path_factory.mktemp("frozen") / "_internal" / "desktop.py"
+    entry.parent.mkdir()
+    shutil.copyfile(PACKAGE / "desktop.py", entry)
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen",
            "PYTHONPATH": os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
     try:
-        done = subprocess.run([sys.executable, "-c", _QT_PROBE, str(SPLASH)], cwd=ROOT, env=env,
+        done = subprocess.run([sys.executable, "-c", _QT_PROBE, str(SPLASH), str(entry)], cwd=ROOT, env=env,
                               capture_output=True, text=True, timeout=120)
     except subprocess.TimeoutExpired:
         pytest.skip("PySide6 did not start offscreen in time")
@@ -126,3 +151,13 @@ def test_splash_pixmap_shrinks_on_short_screens_and_tolerates_missing_file(qt_sp
     assert short["ratio"] == 1.25
     assert short["logical"][1] <= 0.45 * 400 + 0.5
     assert qt_splash["missing"]["null"]
+
+
+def test_frozen_entry_script_still_shows_the_splash_logo_and_windows_icon(qt_splash):
+    # Used to look beside the entry script, in <_MEIPASS>/assets: a 0x0 splash and no window icon.
+    frozen = qt_splash["frozen_entry"]
+    assert frozen["splash"] == qt_splash["primary"] and not frozen["splash"]["null"]
+    assert frozen["window"] == qt_splash["window"]
+    assert not frozen["icon_null"]
+    # The multi-size .ico, so Windows has a sharp taskbar and title-bar icon at every scaling.
+    assert frozen["icon_sizes"] == _ico_sizes(ICON)

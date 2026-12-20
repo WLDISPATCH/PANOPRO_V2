@@ -8,6 +8,15 @@ from PySide6.QtGui import QColor, QPainter, QPen, QPixmap
 SPLASH_LOGICAL_SIZE = 450  # long side, in logical (device-independent) pixels
 SPLASH_MAX_SCREEN_HEIGHT = 0.45  # never taller than this share of the screen's available height
 SPLASH_BORDER = QColor("#d5dde6")
+# This package module sits at <_MEIPASS>/pano_namer/ in the installed app, beside the
+# assets PANO-PRO.spec bundles. desktop.py can't use its own __file__ for them: it is
+# PyInstaller's entry script, which runs from <_MEIPASS>/desktop.py, outside the package.
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def asset_path(name: str) -> Path:
+    """A file from pano_namer/assets (the splash logo, the window icon), frozen or not."""
+    return ASSETS_DIR / name
 
 
 def splash_pixmap(path: Path, screen=None, logical_size: int = SPLASH_LOGICAL_SIZE,
