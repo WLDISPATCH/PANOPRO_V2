@@ -611,8 +611,9 @@ def main() -> int:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("InlineGroup.PanoPro")
     from PySide6.QtCore import QSettings
-    from PySide6.QtGui import QIcon, QPixmap
+    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QSplashScreen
+    from pano_namer.desktop_splash import splash_pixmap
     from pano_namer.desktop_window import DesktopWindow
 
     app = QApplication(sys.argv)
@@ -625,7 +626,8 @@ def main() -> int:
         return 1
     assets = Path(__file__).parent / "assets"
     app.setWindowIcon(QIcon(str(assets / "pano_pro.ico")))
-    splash = QSplashScreen(QPixmap(str(assets / "pano_pro.png")))
+    screen = app.primaryScreen()
+    splash = QSplashScreen(screen, splash_pixmap(assets / "pano_pro_splash.png", screen))
     splash.show()
     app.processEvents()
     settings = QSettings("Inline Group Inc.", "PANO PRO")
