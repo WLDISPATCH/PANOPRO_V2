@@ -12,6 +12,9 @@ import sqlite3
 from pano_namer.services.common import utc_now
 
 _SETTING_ENABLED = "pano_overlays.enabled"
+# index.html ships with this on <html>: the top bar keeps its space but hides
+# its tabs until the saved choice is known (static/pano-overlays-setting.js).
+_PENDING_ATTR = ' class="pano-overlays-pending"'
 
 
 def load_enabled(conn: sqlite3.Connection) -> bool:
@@ -34,3 +37,15 @@ def save_enabled(conn: sqlite3.Connection, enabled: bool) -> None:
         """,
         (_SETTING_ENABLED, "true" if enabled else "false", utc_now()),
     )
+
+
+def apply_to_shell(html: str, enabled: bool) -> str:
+    """Put the saved choice on the shell's <html> before the page first paints.
+
+    Off swaps pano-overlays-pending for pano-overlays-off, so the top bar is
+    never drawn and Pano Pro has the full height from the start; on drops the
+    pending class, so the tabs show at once. The page script still reads the
+    setting and corrects anything that changed in between.
+    """
+    known = "" if enabled else ' class="pano-overlays-off"'
+    return html.replace(_PENDING_ATTR, known, 1)

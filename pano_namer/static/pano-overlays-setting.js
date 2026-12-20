@@ -1,9 +1,10 @@
 // System settings > Pano Overlays: the "Show Pano Overlays" switch.
 // Off puts pano-overlays-off on <html>: app-switcher.css hides the top bar so
 // Pano Pro gets the whole window, and app-switcher.js refuses to open the
-// section or load its bundle. index.html starts with pano-overlays-pending,
-// which keeps the bar's space but hides its tabs until the saved choice is
-// known, so the usual (on) case does not jump.
+// section or load its bundle. The '/' route puts the saved choice on <html>
+// before the first paint (pano-overlays-off, or no class for on), so neither
+// case jumps. index.html itself starts with pano-overlays-pending, which keeps
+// the bar's space but hides its tabs, for when the server could not say.
 const endpoint = '/api/settings/pano-overlays';
 const root = document.documentElement;
 const toggle = document.getElementById('pano-overlays-enabled');
@@ -29,11 +30,13 @@ async function requestPanoOverlaysSetting(init) {
 }
 
 async function loadPanoOverlaysSetting() {
-  let enabled = true;
+  // Keep what the server rendered if the read fails; pending (unknown) means
+  // on, so the section stays reachable.
+  let enabled = !root.classList.contains('pano-overlays-off');
   try {
     enabled = await requestPanoOverlaysSetting();
   } catch {
-    // An unknown setting means on, so the section stays reachable.
+    // Keep the rendered state.
   }
   applyPanoOverlaysEnabled(enabled);
 }

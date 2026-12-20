@@ -24,8 +24,9 @@ function element(props = {}) {
 }
 
 // Runs app-switcher.js and pano-overlays-setting.js against a small fake page.
-async function loadPage(answer) {
-  const classes = new Set(['pano-overlays-pending']);
+// rendered is the class the '/' route put on <html>.
+async function loadPage(answer, { rendered = ['pano-overlays-pending'], saved = null } = {}) {
+  const classes = new Set(rendered);
   const root = {
     classList: {
       contains: name => classes.has(name),
@@ -46,6 +47,7 @@ async function loadPage(answer) {
   };
   const requests = [];
   const bundleRequests = [];
+  const resizes = [];
   const document = {
     documentElement: root,
     head: { append: node => bundleRequests.push(node) },
@@ -55,9 +57,9 @@ async function loadPage(answer) {
   };
   const context = vm.createContext({
     document,
-    window: { dispatchEvent() {} },
+    window: { dispatchEvent: event => resizes.push(event.type) },
     Event: class { constructor(type) { this.type = type; } },
-    localStorage: { getItem: () => null, setItem() {} },
+    localStorage: { getItem: () => saved, setItem() {} },
     fetch: async (url, init = {}) => {
       requests.push({ url, ...init });
       return answer(init);
@@ -66,9 +68,11 @@ async function loadPage(answer) {
   for (const name of ['app-switcher.js', 'pano-overlays-setting.js']) {
     vm.runInContext(`(() => {\n${source(name)}\n})()`, context);
   }
+  const resizesBeforeSetting = resizes.length;
   await settle();
   return {
     classes, panopro, panoOverlays, requests, bundleRequests,
+    settingResizes: resizes.slice(resizesBeforeSetting),
     host: byId['app-pano-overlays'],
     toggle: byId['pano-overlays-enabled'],
     status: byId['pano-overlays-setting-status'],
@@ -137,4 +141,31 @@ test('a failed save keeps the current state and says why', async () => {
   assert.equal(page.classes.has('pano-overlays-off'), false);
   assert.equal(page.status.hidden, false);
   assert.match(page.status.textContent, /500/);
+});
+
+test('rendered off: the bar never shows, even if the saved section was Pano Overlays', async () => {
+  const page = await loadPage(() => reply(false), { rendered: ['pano-overlays-off'], saved: 'pano-overlays' });
+  assert.deepEqual([...page.classes], ['pano-overlays-off']);
+  assert.deepEqual(page.settingResizes, []);
+  assert.equal(page.toggle.checked, false);
+  assert.equal(page.host.hidden, true);
+  assert.equal(page.bundleRequests.length, 0);
+});
+
+test('rendered off: a failed read keeps it off rather than bringing the bar back', async () => {
+  const page = await loadPage(() => { throw new TypeError('Failed to fetch'); }, {
+    rendered: ['pano-overlays-off'],
+  });
+  assert.deepEqual([...page.classes], ['pano-overlays-off']);
+  assert.deepEqual(page.settingResizes, []);
+  assert.equal(page.toggle.checked, false);
+  page.panoOverlays.click();
+  assert.equal(page.host.hidden, true);
+});
+
+test('rendered on: nothing moves when the read agrees', async () => {
+  const page = await loadPage(() => reply(true), { rendered: [] });
+  assert.deepEqual([...page.classes], []);
+  assert.deepEqual(page.settingResizes, []);
+  assert.equal(page.toggle.checked, true);
 });

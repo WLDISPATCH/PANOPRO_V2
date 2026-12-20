@@ -1,11 +1,13 @@
 import asyncio
 import re
 import json
+import sqlite3
 
 import pytest
 
 from pano_namer.config import AppConfig
-from pano_namer.main import create_app
+from pano_namer.main import STATIC_DIR, create_app
+from pano_namer.services import pano_overlays_setting
 from tests.test_auth_gate import asgi_request
 
 
@@ -124,8 +126,6 @@ def test_settings_routes_require_login_alike(make_app, method, path):
 
 def test_shell_contains_pano_overlays_setting(make_app):
     _, _, page = asyncio.run(asgi_request(make_app(), "GET", "/"))
-    # The bar hides its tabs until the saved choice is known.
-    assert b'<html lang="en" class="pano-overlays-pending">' in page
     assert b'id="pano-overlays-enabled" class="po-switch" type="checkbox" role="switch" checked' in page
     assert b"<span>Show Pano Overlays</span>" in page
     assert b"Turn off if you only use Pano Pro." in page
@@ -145,3 +145,45 @@ def test_pano_overlays_setting_assets_agree(make_app):
         assert b"pano-overlays-off" in body
     assert b"pano-overlays-pending" in script[2] and b"pano-overlays-pending" in styles[2]
     assert b"--app-switcher-height: 0px;" in styles[2]
+
+
+def shell_root(app):
+    status, headers, page = asyncio.run(asgi_request(app, "GET", "/"))
+    assert status == 200
+    assert headers["cache-control"] == ["no-store, max-age=0"]
+    return page[page.index(b"<html"):page.index(b">", page.index(b"<html")) + 1]
+
+
+def test_shell_is_served_with_the_saved_choice_already_applied(make_app):
+    # The desktop splash closes at loadFinished, so the bar must be right in
+    # the first paint rather than collapse after the page script asks the API.
+    app = make_app()
+    assert shell_root(app) == b'<html lang="en">'
+    put_setting(app, False)
+    assert shell_root(app) == b'<html lang="en" class="pano-overlays-off">'
+    assert shell_root(make_app()) == b'<html lang="en" class="pano-overlays-off">'
+    put_setting(app, True)
+    assert shell_root(app) == b'<html lang="en">'
+
+
+def test_shell_stays_pending_when_the_setting_cannot_be_read(make_app, monkeypatch):
+    app = make_app()
+
+    def unreadable(conn):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(pano_overlays_setting, "load_enabled", unreadable)
+    assert shell_root(app) == b'<html lang="en" class="pano-overlays-pending">'
+
+
+def test_shell_file_starts_pending_and_the_route_keeps_everything_else():
+    page = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    # The file on disk stays pending for anything that serves it as-is.
+    assert page.count(' class="pano-overlays-pending"') == 1
+    assert '<html lang="en" class="pano-overlays-pending">' in page
+    off = pano_overlays_setting.apply_to_shell(page, False)
+    on = pano_overlays_setting.apply_to_shell(page, True)
+    assert off == page.replace(
+        '<html lang="en" class="pano-overlays-pending">', '<html lang="en" class="pano-overlays-off">'
+    )
+    assert on == page.replace('<html lang="en" class="pano-overlays-pending">', '<html lang="en">')

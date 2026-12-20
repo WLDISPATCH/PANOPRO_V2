@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi.responses import HTMLResponse
 
 from pano_namer import __version__
 from pano_namer.config import AppConfig, FIXED_CRS
 from pano_namer.database import Database
 from pano_namer.schemas import AppInfoResponse, CacheCleanupResponse
+from pano_namer.services import pano_overlays_setting
 from pano_namer.services.overlay import cleanup_unused_overlay_previews, overlay_preview_dir
 
 
@@ -20,11 +22,21 @@ def thumbnail_dir(cfg: AppConfig) -> Path:
 
 def register_system_routes(app: FastAPI, cfg: AppConfig, db: Database, static_dir: Path) -> None:
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(
-            static_dir / "index.html",
-            headers={"Cache-Control": "no-store, max-age=0"},
-        )
+    def index() -> HTMLResponse:
+        page = (static_dir / "index.html").read_bytes().decode("utf-8")
+        # The Pano Overlays setting decides whether the top bar is drawn at all,
+        # so it goes on <html> here rather than after the page loads; otherwise
+        # users who switched it off see the bar collapse on every launch. If the
+        # setting cannot be read, the page keeps pano-overlays-pending and its
+        # script asks the API instead.
+        try:
+            with db.connect() as conn:
+                enabled = pano_overlays_setting.load_enabled(conn)
+        except sqlite3.Error:
+            pass
+        else:
+            page = pano_overlays_setting.apply_to_shell(page, enabled)
+        return HTMLResponse(page, headers={"Cache-Control": "no-store, max-age=0"})
 
     @app.get("/api/app-info", response_model=AppInfoResponse)
     def app_info() -> dict[str, str]:
