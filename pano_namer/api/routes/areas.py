@@ -23,7 +23,7 @@ from pano_namer.services.dxf import (
     extract_area_geometry_wkt,
 )
 from pano_namer.services.matching import choose_area_match
-from pano_namer.services.rename import plan_renames
+from pano_namer.services.rename import refresh_proposed_filenames
 from pano_namer.services.storage import StorageService
 
 from .projects import fetch_project
@@ -156,20 +156,7 @@ def refresh_pending_photo_matches(conn: sqlite3.Connection, project_id: int) -> 
             (projected_x, projected_y, matched_area_id, match_mode, error, now, row["id"]),
         )
 
-    joined_rows = conn.execute(
-        """
-        SELECT photos.*, areas.name AS area_name
-        FROM photos
-        LEFT JOIN areas ON photos.matched_area_id = areas.id
-        WHERE photos.project_id = ? AND photos.applied = 0
-        """,
-        (project_id,),
-    ).fetchall()
-    for plan in plan_renames([dict(row) for row in joined_rows], conn, project_id):
-        conn.execute(
-            "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
-            (plan.final_name, utc_now(), plan.photo_id),
-        )
+    refresh_proposed_filenames(conn, project_id)
 
 
 def register_area_routes(app: FastAPI, db: Database, storage: StorageService) -> None:

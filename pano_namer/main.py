@@ -101,8 +101,8 @@ from pano_namer.services import overlay_tiles, shared_naming
 from pano_namer.services.rename import (
     RenamePlanItem,
     apply_rename_plan,
-    plan_renames,
     preview_renames,
+    refresh_proposed_filenames,
     rollback_rename_results,
 )
 from pano_namer.services.reservations import (
@@ -897,20 +897,7 @@ def refresh_pending_photo_matches(conn: sqlite3.Connection, project_id: int) -> 
             ),
         )
 
-    joined_rows = conn.execute(
-        """
-        SELECT photos.*, areas.name AS area_name
-        FROM photos
-        LEFT JOIN areas ON photos.matched_area_id = areas.id
-        WHERE photos.project_id = ? AND photos.applied = 0
-        """,
-        (project_id,),
-    ).fetchall()
-    for plan in plan_renames([dict(row) for row in joined_rows], conn, project_id):
-        conn.execute(
-            "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
-            (plan.final_name, utc_now(), plan.photo_id),
-        )
+    refresh_proposed_filenames(conn, project_id)
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:

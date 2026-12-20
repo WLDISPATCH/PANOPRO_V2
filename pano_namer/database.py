@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -8,6 +9,8 @@ from pathlib import Path
 from typing import Iterator
 
 from pano_namer.area_colors import next_available_area_color, normalize_area_color
+
+logger = logging.getLogger(__name__)
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -664,6 +667,35 @@ def _migrate_photo_altitude_asl(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE photos ADD COLUMN gps_alt_asl REAL")
 
 
+def _migrate_per_area_pending_names(conn: sqlite3.Connection) -> None:
+    """Renumber the names shown for pending panos per (capture date, area).
+
+    Builds before 3.0.1 numbered pending panos across every area on a day
+    (NP_001, NP_002, RMS_003) and stored that in photos.proposed_filename.
+    Nothing recomputes that column until the next import or area change, so
+    recompute it once with the rules export uses. Only proposed_filename and
+    updated_at of pending photos change; no counters or reservations are
+    written and Supabase is not called. A project that cannot be planned
+    keeps its old names until its next re-match and never blocks startup.
+    """
+    from pano_namer.services.rename import refresh_proposed_filenames
+
+    project_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT project_id FROM photos WHERE applied = 0 ORDER BY project_id"
+        ).fetchall()
+    ]
+    for project_id in project_ids:
+        try:
+            refresh_proposed_filenames(conn, project_id)
+        except Exception:  # display-only data must never block startup
+            logger.warning(
+                "Could not renumber pending pano names for project %s", project_id,
+                exc_info=True,
+            )
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("20260508_0001_area_display_colors", _migrate_area_display_colors),
     ("20260508_0002_rename_run_rollback_columns", _migrate_rename_run_rollback_columns),
@@ -684,6 +716,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("20260704_0014_overlay_tiles", _migrate_overlay_tiles),
     ("20260715_0015_overlay_sync_uid", _migrate_overlay_sync_uid),
     ("20261205_0016_photo_altitude_asl", _migrate_photo_altitude_asl),
+    ("20261220_0017_per_area_pending_names", _migrate_per_area_pending_names),
 )
 
 

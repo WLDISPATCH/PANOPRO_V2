@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import os
 import sqlite3
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
 
+from pano_namer.services.common import utc_now
 from pano_namer.services.name_sequences import (
     UsedNames,
     area_slug,
@@ -105,8 +107,10 @@ def plan_renames(
     project, each group continues from the project's stored counter, skips
     names the project already reserved or applied, and photos that already
     hold an active reservation show that name. Without them each group starts
-    at 001. Files already in the folder and names planned earlier in this
-    batch are skipped either way. Nothing is written to the database.
+    at 001. Either way a name is skipped when another file already has it in
+    the folder (even another pending pano's file, as export does) or an
+    earlier pano in this batch was given it. Nothing is written to the
+    database.
     """
     use_db = conn is not None and project_id is not None
     reserved_by_photo = pending_reservations_by_photo(conn, project_id) if use_db else {}
@@ -132,11 +136,17 @@ def plan_renames(
             continue
         groups[(canonical_capture_date(row["capture_ts"]), area_slug(row["area_name"]))].append(row)
 
+    # Each folder is listed once. Names are compared with os.path.normcase so
+    # the check is case-insensitive on Windows, like export's Path.exists().
     existing_by_dir: dict[Path, set[str]] = defaultdict(set)
-    source_paths = {Path(row["original_path"]).resolve() for row in photo_rows if row.get("original_path")}
-    for parent in {path.parent for path in source_paths}:
+    source_dirs = {
+        Path(row["original_path"]).resolve().parent
+        for row in photo_rows
+        if row.get("original_path")
+    }
+    for parent in source_dirs:
         if parent.exists():
-            existing_by_dir[parent] = {child.name for child in parent.iterdir()}
+            existing_by_dir[parent] = {os.path.normcase(child.name) for child in parent.iterdir()}
     planned_targets = {plan.target_path for plan in plans}
 
     for capture_date, scoped_area_slug in sorted(groups):
@@ -155,13 +165,13 @@ def plan_renames(
                 source_path: Path = source_path,
                 existing_names: set[str] = existing_names,
             ) -> bool:
-                # A file already in the folder blocks the name unless it is
-                # another photo in this batch that is about to be renamed.
+                # Same rule as export: any file other than this pano's own
+                # blocks the name, including another pending pano's file.
                 if target_path == source_path:
                     return False
                 if target_path in planned_targets:
                     return True
-                return candidate in existing_names and target_path not in source_paths
+                return os.path.normcase(candidate) in existing_names
 
             sequence, candidate, target_path = first_free_sequence(
                 used_names,
@@ -171,7 +181,6 @@ def plan_renames(
                 sequence,
                 target_blocked,
             )
-            existing_names.add(candidate)
             planned_targets.add(target_path)
             plans.append(
                 RenamePlanItem(
@@ -184,6 +193,42 @@ def plan_renames(
             )
             sequence += 1
     return plans
+
+
+def refresh_proposed_filenames(conn: sqlite3.Connection, project_id: int) -> int:
+    """Store the planned export name of each pending pano in ``proposed_filename``.
+
+    This is the name the table, map labels, project tree and viewer show.
+    Pending panos that ``plan_renames`` does not plan (an error, no capture
+    time or no area) get NULL. Only rows whose name changes are written, and
+    only ``proposed_filename`` and ``updated_at``. It never calls Supabase.
+    Returns the number of photos updated.
+    """
+    rows = [
+        dict(row)
+        for row in conn.execute(
+            """
+            SELECT photos.*, areas.name AS area_name
+            FROM photos
+            LEFT JOIN areas ON photos.matched_area_id = areas.id
+            WHERE photos.project_id = ? AND photos.applied = 0
+            """,
+            (project_id,),
+        ).fetchall()
+    ]
+    planned = {plan.photo_id: plan.final_name for plan in plan_renames(rows, conn, project_id)}
+    now = utc_now()
+    updated = 0
+    for row in rows:
+        name = planned.get(row["id"])
+        if row["proposed_filename"] == name:
+            continue
+        conn.execute(
+            "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
+            (name, now, row["id"]),
+        )
+        updated += 1
+    return updated
 
 
 def apply_rename_plan(plans: list[RenamePlanItem]) -> list[dict]:
