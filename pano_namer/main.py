@@ -103,6 +103,7 @@ from pano_namer.services.rename import (
     apply_rename_plan,
     preview_renames,
     refresh_proposed_filenames,
+    refresh_proposed_filenames_or_log,
     rollback_rename_results,
 )
 from pano_namer.services.reservations import (
@@ -1490,6 +1491,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         status_code=400,
                         detail="No photos were eligible for filename reservation.",
                     )
+                # Reserved panos show their reserved name and the rest
+                # continue after them, as the next export will number them.
+                refresh_proposed_filenames_or_log(conn, project_id)
                 conn.commit()
             except HTTPException:
                 if conn.in_transaction:
@@ -1535,6 +1539,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 project_id,
                 [result.model_dump() for result in payload.results],
             )
+            refresh_proposed_filenames_or_log(conn, project_id)
             conn.commit()
         summary = {
             "applied": sum(
@@ -1581,10 +1586,15 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                             """,
                             [failed_at, project_id, *reservation_ids],
                         )
+                    # The failed names stay used and the counter stays
+                    # advanced, so show the names the retry will allocate.
+                    refresh_proposed_filenames_or_log(conn, project_id)
                     conn.commit()
-                    raise HTTPException(
-                        status_code=500, detail=f"Rename failed: {exc}"
-                    ) from exc
+                    # Notes name any file that could not be put back.
+                    detail = " ".join(
+                        [f"Rename failed: {exc}", *getattr(exc, "__notes__", [])]
+                    )
+                    raise HTTPException(status_code=500, detail=detail) from exc
 
                 plan_lookup = {plan.photo_id: plan for plan in plans}
                 for result in apply_results:
@@ -1662,6 +1672,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         """,
                         [run_id, utc_now(), project_id, *reservation_ids],
                     )
+                # Panos left pending (a run on selected panos, or a missing
+                # file) are numbered after the names this run used. The files
+                # are already renamed, so a failed refresh must not undo this
+                # run's records; it is logged instead.
+                refresh_proposed_filenames_or_log(conn, project_id)
                 conn.commit()
                 row = conn.execute(
                     "SELECT * FROM rename_runs WHERE id = ?", (run_id,)

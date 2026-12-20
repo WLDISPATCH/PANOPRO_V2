@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import logging
 import sqlite3
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -9,8 +8,6 @@ from pathlib import Path
 from typing import Iterator
 
 from pano_namer.area_colors import next_available_area_color, normalize_area_color
-
-logger = logging.getLogger(__name__)
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -675,10 +672,16 @@ def _migrate_per_area_pending_names(conn: sqlite3.Connection) -> None:
     Nothing recomputes that column until the next import or area change, so
     recompute it once with the rules export uses. Only proposed_filename and
     updated_at of pending photos change; no counters or reservations are
-    written and Supabase is not called. A project that cannot be planned
-    keeps its old names until its next re-match and never blocks startup.
+    written and Supabase is not called.
+
+    This runs before the local server listens, so it plans from the database
+    alone: no path is resolved and no folder is listed, and pending panos on
+    an offline share or a removed SD card cannot hold up startup. The next
+    import, area change or rename re-checks the folders. Each project is
+    refreshed in its own savepoint: a project that cannot be planned keeps
+    its old names until its next re-match and never blocks startup.
     """
-    from pano_namer.services.rename import refresh_proposed_filenames
+    from pano_namer.services.rename import refresh_proposed_filenames_or_log
 
     project_ids = [
         row[0]
@@ -687,13 +690,7 @@ def _migrate_per_area_pending_names(conn: sqlite3.Connection) -> None:
         ).fetchall()
     ]
     for project_id in project_ids:
-        try:
-            refresh_proposed_filenames(conn, project_id)
-        except Exception:  # display-only data must never block startup
-            logger.warning(
-                "Could not renumber pending pano names for project %s", project_id,
-                exc_info=True,
-            )
+        refresh_proposed_filenames_or_log(conn, project_id, check_disk=False)
 
 
 MIGRATIONS: tuple[Migration, ...] = (

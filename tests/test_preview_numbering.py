@@ -312,7 +312,7 @@ class PreviewNumberingTests(unittest.TestCase):
             )
             conn.commit()
 
-        with self.assertLogs("pano_namer.database", level="WARNING"):
+        with self.assertLogs("pano_namer.services.rename", level="WARNING"):
             self.db.initialize()
 
         with self.db.connect() as conn:
