@@ -708,7 +708,8 @@ def main() -> int:
     # desktop app (it worked in a plain browser). Accept the request and drive
     # the window in/out of fullscreen to match. toggleOn() is true when entering.
     # The window remembers the page is in element fullscreen, so leaving by Esc,
-    # F11 or the menu takes the page out of it too.
+    # F11 or the menu takes the page out of it too. When the user was already in
+    # F11 full screen, the page leaving element fullscreen keeps the window there.
     page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )

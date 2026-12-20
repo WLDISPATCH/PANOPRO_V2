@@ -21,6 +21,9 @@ class DesktopWindow(QMainWindow):
         # The page's HTML5 element fullscreen (the 360 viewer's Full Screen button).
         # QWebEnginePage has no getter, so handle_page_fullscreen_request tracks it.
         self.page_fullscreen = False
+        # Whether the page's element fullscreen is what put the window in full screen. When it
+        # was already in F11 full screen, the page leaving element fullscreen keeps it there.
+        self.page_owns_fullscreen = False
         self._fullscreen_ui = False
         # Esc leaves full screen. It is enabled only while full screen, so otherwise
         # Esc still reaches the page, where modals and dialogs close on it.
@@ -99,8 +102,15 @@ class DesktopWindow(QMainWindow):
     def handle_page_fullscreen_request(self, request):
         """The page entered or left HTML5 element fullscreen; the window follows."""
         request.accept()
-        self.page_fullscreen = request.toggleOn()
-        self.set_fullscreen(self.page_fullscreen)
+        entering = request.toggleOn()
+        if entering and not self.page_fullscreen:
+            self.page_owns_fullscreen = not self.isFullScreen()
+        self.page_fullscreen = entering
+        if entering:
+            self.set_fullscreen(True)
+        elif self.page_owns_fullscreen:
+            self.page_owns_fullscreen = False
+            self.set_fullscreen(False)
 
     def changeEvent(self, event):
         super().changeEvent(event)
@@ -122,6 +132,8 @@ class DesktopWindow(QMainWindow):
             return
         self.fullscreen_hint_timer.stop()
         self.fullscreen_hint.hide()
+        # Nothing is left for a late exit request from the page to undo (e.g. a new F11).
+        self.page_owns_fullscreen = False
         if self.page_fullscreen:
             # Left by Esc, F11 or the menu: take the page out of element fullscreen too.
             # The page's follow-up exit request then finds the window already restored.

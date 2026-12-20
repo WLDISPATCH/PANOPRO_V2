@@ -89,9 +89,12 @@ def test_escape_reaches_the_page_when_not_full_screen(window):
     assert not window.isFullScreen()
 
 
+@pytest.mark.parametrize("already_f11", [False, True])
 @pytest.mark.parametrize("leave", ["escape", "f11", "menu"])
-def test_leaving_full_screen_takes_the_page_out_of_element_fullscreen(window, leave):
+def test_leaving_full_screen_takes_the_page_out_of_element_fullscreen(window, leave, already_f11):
     page = window.view.page()
+    if already_f11:
+        press(window, Qt.Key.Key_F11)
     request = FakeRequest(True)
     window.handle_page_fullscreen_request(request)
     assert request.accepted
@@ -126,6 +129,36 @@ def test_page_leaving_element_fullscreen_restores_the_window(window):
     assert not window.isFullScreen()
     assert window.menuBar().isVisible()
     assert page.actions == []
+
+
+@pytest.mark.parametrize("maximized", [False, True])
+def test_page_leaving_element_fullscreen_keeps_an_f11_full_screen(window, maximized):
+    page = window.view.page()
+    if maximized:
+        window.showMaximized()
+    press(window, Qt.Key.Key_F11)
+    window.handle_page_fullscreen_request(FakeRequest(True))
+    assert window.isFullScreen() and window.page_fullscreen
+    # The 360 viewer's own button leaves element fullscreen: F11 full screen stays (it used to drop).
+    window.handle_page_fullscreen_request(FakeRequest(False))
+    assert window.isFullScreen() and not window.page_fullscreen
+    assert window.menuBar().isHidden() and window.exit_fullscreen_action.isEnabled()
+    assert page.actions == []
+    # Esc then leaves F11 full screen as usual, back to the state before it.
+    press(window, Qt.Key.Key_Escape)
+    assert not window.isFullScreen()
+    assert window.isMaximized() == maximized
+    assert window.view.keys == []
+    assert page.actions == []
+
+
+def test_late_page_exit_does_not_undo_a_new_f11_full_screen(window):
+    window.handle_page_fullscreen_request(FakeRequest(True))  # the page puts the window in full screen
+    press(window, Qt.Key.Key_Escape)  # leaves both; the page is asked to exit
+    press(window, Qt.Key.Key_F11)  # full screen again before the page reports back
+    window.handle_page_fullscreen_request(FakeRequest(False))
+    assert window.isFullScreen()
+    assert window.menuBar().isHidden()
 
 
 def test_hint_shows_on_entering_and_hides_on_leaving(window):
