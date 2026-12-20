@@ -15,17 +15,22 @@ Windows-first, web-ready app for importing DJI 360 photos, matching them to DXF-
 - DJI photo metadata extraction from EXIF/XMP
 - GPS point-in-polygon matching with nearest-area fallback
 - Batch rename planning using `YYMMDD_AREA_sequence`
+- Names shown before export match the exported names, numbered per capture date and area
 - FastAPI service layer and PySide6 desktop host
 
 ## Pano Overlays section
 
 Open **Pano Overlays** in the top bar to project local GIS layers onto a DJI panorama and export an annotated JPG with its JSON sidecar. Processing runs entirely in the browser. Switching tabs keeps the current panorama open. In the desktop app, choose a filename in Save As. The JSON sidecar is saved beside the JPG.
 
+To hide or show the section, open **System** settings and switch **Show Pano Overlays** off or on. While it is hidden, the top bar disappears and Pano Pro uses the whole window. PANO PRO always opens on Pano Pro.
+
 The source lives in `pano_overlays/`. To rebuild the bundled section, run `.\scripts\build_pano_overlays.ps1` from the repository root with Node.js 22 installed. Desktop installs use the committed bundle.
 
 ## Install
 
 Run `PANO-PRO-Setup-3.0.1.exe` and launch **PANO PRO** from the Start menu. Windows SmartScreen may warn because the installer is unsigned. For a trusted copy, choose **More info → Run anyway**. Run a newer Setup to update. Desktop data stays in `%LOCALAPPDATA%\PANO PRO\data` across upgrades and uninstall. If you have a legacy checkout, launch the updated desktop app once from that checkout before using the Start menu shortcut. It copies the old data and keeps the original as a backup. Python is only required on development machines.
+
+In the desktop app, choose **View → Full screen** (F11) to fill the screen. Press Esc or F11 to leave full screen.
 
 ## Development machines
 
