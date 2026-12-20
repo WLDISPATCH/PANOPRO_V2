@@ -105,7 +105,8 @@ html.pano-overlays-off .app-switcher {
   outline-offset: 2px;
 }
 
-.po-switch[type="checkbox"][role="switch"]:disabled {
+.po-switch[type="checkbox"][role="switch"]:disabled,
+.po-switch[type="checkbox"][role="switch"][aria-busy="true"] {
   cursor: progress;
   opacity: 0.6;
 }
