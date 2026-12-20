@@ -115,7 +115,8 @@ def plan_renames(
     at 001. Either way a name is skipped when another file already has it in
     the folder (even another pending pano's file, as export does) or an
     earlier pano in this batch was given it. Nothing is written to the
-    database.
+    database. Only the panos it plans have their paths resolved and their
+    folders listed; panos it skips are never touched on disk.
 
     With ``check_disk=False`` the plan comes from the database alone: no path
     is resolved and no folder is listed, so panos on an offline share or a
@@ -158,17 +159,28 @@ def plan_renames(
     # Names are compared with os.path.normcase so the check is
     # case-insensitive on Windows, like export's Path.exists().
     existing_by_dir: dict[Path, set[str]] = defaultdict(set)
-    known_sources = [source_of(row) for row in photo_rows if row.get("original_path")]
     if check_disk:
-        # Each folder is listed once.
-        for parent in {source.parent for source in known_sources}:
+        # Only the folders of panos numbered below are looked up, so only
+        # those are listed, each once. Panos export skips (an error, no
+        # capture time or no area) are never resolved, so one on an offline
+        # share cannot stall every refresh; a skipped pano's file in a listed
+        # folder still blocks its name.
+        numbered_dirs = {
+            source_of(row).parent
+            for rows in groups.values()
+            for row in rows
+            if row.get("original_path")
+        }
+        for parent in numbered_dirs:
             if parent.exists():
                 existing_by_dir[parent] = {
                     os.path.normcase(child.name) for child in parent.iterdir()
                 }
     else:
-        for source in known_sources:
-            existing_by_dir[source.parent].add(os.path.normcase(source.name))
+        for row in photo_rows:
+            if row.get("original_path"):
+                source = source_of(row)
+                existing_by_dir[source.parent].add(os.path.normcase(source.name))
     planned_targets = {plan.target_path for plan in plans}
 
     for capture_date, scoped_area_slug in sorted(groups):
