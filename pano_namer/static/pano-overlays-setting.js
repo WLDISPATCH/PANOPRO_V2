@@ -41,9 +41,21 @@ async function loadPanoOverlaysSetting() {
   applyPanoOverlaysEnabled(enabled);
 }
 
+// The switch is marked busy, not disabled, while a save runs: disabling the
+// focused switch would drop keyboard focus to the page. A flip made while a
+// save runs is undone, so the switch keeps showing the choice being saved.
+// The status line stays on the page (it is a live region) and only its text
+// changes.
+let saving = false;
+
 async function savePanoOverlaysSetting() {
-  toggle.disabled = true;
-  status.hidden = true;
+  if (saving) {
+    toggle.checked = !toggle.checked;
+    return;
+  }
+  saving = true;
+  toggle.setAttribute('aria-busy', 'true');
+  status.textContent = '';
   try {
     applyPanoOverlaysEnabled(await requestPanoOverlaysSetting({
       method: 'PUT',
@@ -53,9 +65,9 @@ async function savePanoOverlaysSetting() {
   } catch (error) {
     toggle.checked = !root.classList.contains('pano-overlays-off');
     status.textContent = `Could not save this setting: ${error.message}.`;
-    status.hidden = false;
   } finally {
-    toggle.disabled = false;
+    saving = false;
+    toggle.removeAttribute('aria-busy');
   }
 }
 
