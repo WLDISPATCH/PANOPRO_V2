@@ -8,6 +8,8 @@ from pano_namer import __version__
 
 FULLSCREEN_HINT = "Press Esc or F11 to exit full screen"
 FULLSCREEN_HINT_MS = 3000
+# pano-overlays-setting.js marks <html> when Pano Overlays is switched off.
+PANO_OVERLAYS_OFF_JS = "document.documentElement.classList.contains('pano-overlays-off')"
 
 
 class DesktopWindow(QMainWindow):
@@ -51,6 +53,11 @@ class DesktopWindow(QMainWindow):
             script = f"""document.querySelector('.app-switcher [data-app="{app}"]').click()"""
             action = menu.addAction(title, lambda checked=False, js=script: view.page().runJavaScript(js))
             action.setShortcut(key)
+        self.pano_overlays_action = action
+        menu.aboutToShow.connect(self.refresh_pano_overlays_action)
+        # Ctrl+2 stays live while the menu is closed so it works again as soon
+        # as the setting is back on; the page ignores it while it is off.
+        menu.aboutToHide.connect(lambda: self.pano_overlays_action.setEnabled(True))
         menu.addAction("Reload", view.reload).setShortcut("F5")
         for name, key, amount in [("Zoom in", "Ctrl+=", .1), ("Zoom out", "Ctrl+-", -.1), ("Reset zoom", "Ctrl+0", 0)]:
             action = menu.addAction(name, lambda checked=False, delta=amount: self.zoom(delta))
@@ -64,6 +71,14 @@ class DesktopWindow(QMainWindow):
         help_menu.addAction("About PANO PRO", lambda: QMessageBox.about(
             self, "About PANO PRO", f"PANO PRO v{__version__}\nData: {data}\nLog: {log}"))
         help_menu.addAction("Open log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(log.parent))))
+
+    def refresh_pano_overlays_action(self):
+        """Grey out View > Pano Overlays while System settings has it switched off."""
+        def apply(off):
+            # A late answer after the menu closed must not disable Ctrl+2.
+            if self.view_menu.isVisible():
+                self.pano_overlays_action.setEnabled(off is not True)
+        self.view.page().runJavaScript(PANO_OVERLAYS_OFF_JS, 0, apply)
 
     def zoom(self, delta):
         value = max(.25, min(5, self.view.zoomFactor() + delta)) if delta else 1.0

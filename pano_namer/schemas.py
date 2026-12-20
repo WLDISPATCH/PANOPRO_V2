@@ -54,6 +54,14 @@ class SharedNamingSettingsResponse(BaseModel):
     sync_areas: bool
 
 
+class PanoOverlaysSettingsPayload(BaseModel):
+    enabled: bool
+
+
+class PanoOverlaysSettingsResponse(BaseModel):
+    enabled: bool
+
+
 class AreaSyncSummary(BaseModel):
     ok: bool
     error: str | None = None

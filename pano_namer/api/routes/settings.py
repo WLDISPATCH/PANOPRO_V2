@@ -12,13 +12,21 @@ from pano_namer.schemas import (
     CloudPanosResponse,
     GlobalAreaSyncRequest,
     GlobalAreaSyncSummary,
+    PanoOverlaysSettingsPayload,
+    PanoOverlaysSettingsResponse,
     SharedNamingBackfillResponse,
     SharedNamingPreviewResponse,
     SharedNamingSettingsPayload,
     SharedNamingSettingsResponse,
     SharedNamingTestResponse,
 )
-from pano_namer.services import area_sync, overlay_sync, pano_registry, shared_naming
+from pano_namer.services import (
+    area_sync,
+    overlay_sync,
+    pano_overlays_setting,
+    pano_registry,
+    shared_naming,
+)
 
 _SYNC_COUNTER_KEYS = (
     "pulled_new", "pulled_updated", "pushed_new", "pushed_updated",
@@ -74,6 +82,20 @@ def register_settings_routes(app: FastAPI, db: Database, storage: StorageService
             conn.commit()
             settings = shared_naming.load_settings(conn)
         return settings_response(settings)
+
+    @app.get("/api/settings/pano-overlays", response_model=PanoOverlaysSettingsResponse)
+    def get_pano_overlays_settings() -> dict[str, bool]:
+        with db.connect() as conn:
+            return {"enabled": pano_overlays_setting.load_enabled(conn)}
+
+    @app.put("/api/settings/pano-overlays", response_model=PanoOverlaysSettingsResponse)
+    def put_pano_overlays_settings(
+        payload: PanoOverlaysSettingsPayload,
+    ) -> dict[str, bool]:
+        with db.connect() as conn:
+            pano_overlays_setting.save_enabled(conn, payload.enabled)
+            conn.commit()
+            return {"enabled": pano_overlays_setting.load_enabled(conn)}
 
     @app.post(
         "/api/projects/{project_id}/area-sync/run", response_model=AreaSyncSummary

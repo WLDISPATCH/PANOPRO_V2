@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="pano-overlays-pending">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -604,6 +604,15 @@
               </div>
               <div id="smart-settings-status" class="troubleshoot-copy muted">Loading Smart Mode settings.</div>
             </details>
+            <details class="troubleshoot-card settings-collapse">
+              <summary>Pano Overlays</summary>
+              <label class="settings-field settings-field-inline">
+                <input id="pano-overlays-enabled" class="po-switch" type="checkbox" role="switch" checked>
+                <span>Show Pano Overlays</span>
+              </label>
+              <p class="muted settings-hint">Adds the Pano Overlays section to the top bar. Turn off if you only use Pano Pro.</p>
+              <div id="pano-overlays-setting-status" class="troubleshoot-copy muted" role="status" hidden></div>
+            </details>
           </div>
         </div>
 
@@ -703,5 +712,6 @@
   <script src="/static/map-date-notice.js"></script>
   <script src="/static/app.js?v=3.0.0"></script>
   <script type="module" src="/static/app-switcher.js?v=3.0.0"></script>
+  <script type="module" src="/static/pano-overlays-setting.js"></script>
 </body>
 </html>

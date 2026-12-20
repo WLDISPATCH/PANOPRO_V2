@@ -23,7 +23,16 @@ async function loadPanoOverlays() {
   }
 }
 
+// System settings can switch Pano Overlays off (pano-overlays-setting.js puts
+// pano-overlays-off on <html>). While it is off nothing may open the section or
+// load its bundle: tab clicks, arrow keys and the desktop View menu all end here.
+function panoOverlaysBlocked(tab) {
+  return tab.dataset.app === 'pano-overlays'
+    && document.documentElement.classList.contains('pano-overlays-off');
+}
+
 function selectApp(selected) {
+  if (panoOverlaysBlocked(selected)) return;
   for (const tab of tabs) {
     const active = tab === selected;
     tab.setAttribute('aria-selected', String(active));

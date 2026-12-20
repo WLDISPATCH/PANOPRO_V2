@@ -1,5 +1,6 @@
 import asyncio
 import re
+import json
 
 import pytest
 
@@ -65,3 +66,82 @@ def test_pano_overlays_bundle_requires_login(make_app):
     status, headers, _ = asyncio.run(asgi_request(make_app(auth_enabled=True), "GET", path))
     assert status == 303
     assert headers["location"] == ["/login?next=%2Fstatic%2Fpano-overlays%2Fpano-overlay.js"]
+
+
+SETTING_PATH = "/api/settings/pano-overlays"
+
+
+def put_setting(app, enabled):
+    return asyncio.run(asgi_request(
+        app, "PUT", SETTING_PATH,
+        body=json.dumps({"enabled": enabled}).encode(),
+        headers={"content-type": "application/json"},
+    ))
+
+
+def get_setting(app):
+    return asyncio.run(asgi_request(app, "GET", SETTING_PATH))
+
+
+def test_pano_overlays_setting_defaults_on(make_app):
+    status, _, body = get_setting(make_app())
+    assert status == 200
+    assert json.loads(body) == {"enabled": True}
+
+
+def test_pano_overlays_setting_switches_off_and_back_on(make_app):
+    app = make_app()
+    status, _, body = put_setting(app, False)
+    assert status == 200
+    assert json.loads(body) == {"enabled": False}
+    # A fresh app on the same data folder still sees it off.
+    assert json.loads(get_setting(make_app())[2]) == {"enabled": False}
+
+    status, _, body = put_setting(app, True)
+    assert status == 200
+    assert json.loads(body) == {"enabled": True}
+    assert json.loads(get_setting(make_app())[2]) == {"enabled": True}
+
+
+def test_pano_overlays_setting_rejects_a_missing_value(make_app):
+    status, _, _ = asyncio.run(asgi_request(
+        make_app(), "PUT", SETTING_PATH, body=b"{}",
+        headers={"content-type": "application/json"},
+    ))
+    assert status == 422
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+@pytest.mark.parametrize("path", [SETTING_PATH, "/api/settings/shared-naming"])
+def test_settings_routes_require_login_alike(make_app, method, path):
+    status, headers, _ = asyncio.run(asgi_request(
+        make_app(auth_enabled=True), method, path,
+        body=b'{"enabled": false}', headers={"content-type": "application/json"},
+    ))
+    assert status == 303
+    assert headers["location"] == ["/login?next=" + path.replace("/", "%2F")]
+
+
+def test_shell_contains_pano_overlays_setting(make_app):
+    _, _, page = asyncio.run(asgi_request(make_app(), "GET", "/"))
+    # The bar hides its tabs until the saved choice is known.
+    assert b'<html lang="en" class="pano-overlays-pending">' in page
+    assert b'id="pano-overlays-enabled" class="po-switch" type="checkbox" role="switch" checked' in page
+    assert b"<span>Show Pano Overlays</span>" in page
+    assert b"Turn off if you only use Pano Pro." in page
+    assert b'id="pano-overlays-setting-status"' in page
+    setting_script = page.index(b'<script type="module" src="/static/pano-overlays-setting.js"></script>')
+    assert setting_script > page.index(b'src="/static/app-switcher.js?')
+
+
+def test_pano_overlays_setting_assets_agree(make_app):
+    app = make_app()
+    script = asyncio.run(asgi_request(app, "GET", "/static/pano-overlays-setting.js"))
+    switcher = asyncio.run(asgi_request(app, "GET", "/static/app-switcher.js"))
+    styles = asyncio.run(asgi_request(app, "GET", "/static/app-switcher.css"))
+    assert script[0] == switcher[0] == styles[0] == 200
+    assert SETTING_PATH.encode() in script[2]
+    for body in (script[2], switcher[2], styles[2]):
+        assert b"pano-overlays-off" in body
+    assert b"pano-overlays-pending" in script[2] and b"pano-overlays-pending" in styles[2]
+    assert b"--app-switcher-height: 0px;" in styles[2]
