@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 import pytest
 
@@ -28,6 +29,22 @@ def test_shell_contains_application_tabs(make_app):
         assert b'aria-controls="app-' + app + b'"' in page
         assert b'id="app-' + app + b'"' in page
     assert b'<script type="module" src="/static/app-switcher.js?' in page
+
+
+def test_shell_starts_on_pano_pro(make_app):
+    status, _, page = asyncio.run(asgi_request(make_app(), "GET", "/"))
+    assert status == 200
+    assert re.search(rb'data-app="panopro"\s+aria-controls="app-panopro"\s+aria-selected="true"', page)
+    assert re.search(rb'<div id="app-pano-overlays"[^>]*\shidden>', page)
+
+
+def test_switcher_always_opens_pano_pro_and_forgets_last_section(make_app):
+    status, _, script = asyncio.run(asgi_request(make_app(), "GET", "/static/app-switcher.js"))
+    assert status == 200
+    assert b"selectApp(tabs.find(tab => tab.dataset.app === 'panopro') ?? tabs[0]);" in script
+    # The old last-section key is only ever cleared, never read back or written.
+    assert b"localStorage.removeItem('panopro.activeApp');" in script
+    assert script.count(b"panopro.activeApp") == 1
 
 
 @pytest.mark.parametrize("asset", [

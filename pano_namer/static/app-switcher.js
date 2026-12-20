@@ -1,6 +1,5 @@
 const tabs = [...document.querySelectorAll('.app-switcher [role="tab"]')];
 const host = document.getElementById('app-pano-overlays');
-const storageKey = 'panopro.activeApp';
 let panoOverlayLoad;
 
 async function loadPanoOverlays() {
@@ -32,11 +31,6 @@ function selectApp(selected) {
     document.getElementById(tab.getAttribute('aria-controls')).hidden = !active;
   }
   if (!host.hidden) panoOverlayLoad ??= loadPanoOverlays();
-  try {
-    localStorage.setItem(storageKey, selected.dataset.app);
-  } catch {
-    // Switching still works when browser storage is unavailable.
-  }
   window.dispatchEvent(new Event('resize'));
 }
 
@@ -52,11 +46,10 @@ for (const [index, tab] of tabs.entries()) {
   });
 }
 
-let initialTab;
+// PANO PRO always opens on Pano Pro. Earlier builds saved the last section; drop that key.
 try {
-  const saved = localStorage.getItem(storageKey);
-  initialTab = tabs.find(tab => tab.dataset.app === saved);
+  localStorage.removeItem('panopro.activeApp');
 } catch {
-  // Use the default section.
+  // Browser storage may be unavailable.
 }
-selectApp(initialTab ?? tabs[0]);
+selectApp(tabs.find(tab => tab.dataset.app === 'panopro') ?? tabs[0]);
