@@ -2,33 +2,21 @@ from __future__ import annotations
 
 import sqlite3
 from collections import defaultdict
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pano_namer.services.common import slugify_filename_stem, utc_now
+from pano_namer.services.common import utc_now
+from pano_namer.services.name_sequences import (
+    ACTIVE_RESERVATION_STATUSES,
+    UsedNames,
+    area_slug,
+    canonical_capture_date,
+    first_free_sequence,
+    read_sequence_counter,
+)
 from pano_namer.services.rename import RenamePlanItem
 
-ACTIVE_RESERVATION_STATUSES = {"reserved", "applied"}
 REPORTABLE_RESERVATION_STATUSES = {"reserved", "failed"}
-
-
-def canonical_capture_date(capture_ts: str) -> str:
-    """Return the canonical YYYY-MM-DD sequence scope date for a capture timestamp."""
-    return datetime.fromisoformat(capture_ts).date().isoformat()
-
-
-def area_slug(area_name: str) -> str:
-    """Return the stable filename-safe area slug used for reservation namespaces."""
-    return slugify_filename_stem(area_name)
-
-
-def build_reserved_filename(
-    capture_ts: str, area_name: str, sequence_number: int, extension: str
-) -> str:
-    """Build a final filename using the current YYMMDD_AREA_001.ext naming style."""
-    stamp = datetime.fromisoformat(capture_ts).strftime("%y%m%d")
-    return f"{stamp}_{area_slug(area_name)}_{sequence_number:03d}{extension.lower()}"
 
 
 def _row_value(row: sqlite3.Row | dict[str, Any], key: str) -> Any:
@@ -99,6 +87,9 @@ def reserve_filenames_for_photos(
         groups[(canonical_capture_date(capture_ts), area_slug(area_name))].append(row)
 
     plans: list[RenamePlanItem] = []
+    if not groups:
+        return plans
+    used_names = UsedNames(conn, project_id)
     for (capture_date, scoped_area_slug), rows in sorted(groups.items()):
         rows.sort(
             key=lambda item: (
@@ -108,14 +99,7 @@ def reserve_filenames_for_photos(
             )
         )
         now = utc_now()
-        counter = conn.execute(
-            """
-            SELECT id, next_sequence_number
-            FROM rename_sequence_counters
-            WHERE project_id = ? AND capture_date = ? AND area_slug = ?
-            """,
-            (project_id, capture_date, scoped_area_slug),
-        ).fetchone()
+        counter = read_sequence_counter(conn, project_id, capture_date, scoped_area_slug)
         if counter is None:
             cursor = conn.execute(
                 """
@@ -138,41 +122,16 @@ def reserve_filenames_for_photos(
 
         for row in rows:
             source_path = Path(_row_value(row, "original_path")).resolve()
-            extension = source_path.suffix
-            while True:
-                final_filename = build_reserved_filename(
-                    _row_value(row, "capture_ts"),
-                    _row_value(row, "area_name"),
-                    next_sequence,
-                    extension,
-                )
-                target_path = source_path.with_name(final_filename)
-                reserved_collision = conn.execute(
-                    """
-                    SELECT 1
-                    FROM filename_reservations
-                    WHERE project_id = ? AND (final_filename = ? OR target_path = ?)
-                    LIMIT 1
-                    """,
-                    (project_id, final_filename, str(target_path)),
-                ).fetchone()
-                applied_collision = conn.execute(
-                    """
-                    SELECT 1
-                    FROM photos
-                    WHERE project_id = ? AND applied = 1 AND proposed_filename = ?
-                    LIMIT 1
-                    """,
-                    (project_id, final_filename),
-                ).fetchone()
-                target_occupied = target_path.exists() and target_path != source_path
-                if (
-                    reserved_collision is None
-                    and applied_collision is None
-                    and not target_occupied
-                ):
-                    break
-                next_sequence += 1
+            next_sequence, final_filename, target_path = first_free_sequence(
+                used_names,
+                _row_value(row, "capture_ts"),
+                _row_value(row, "area_name"),
+                source_path,
+                next_sequence,
+                lambda _name, target, source=source_path: (
+                    target.exists() and target != source
+                ),
+            )
 
             reserved_at = utc_now()
             cursor = conn.execute(
@@ -197,6 +156,7 @@ def reserve_filenames_for_photos(
                     reserved_at,
                 ),
             )
+            used_names.add(final_filename, target_path)
             plans.append(
                 RenamePlanItem(
                     photo_id=_row_value(row, "id"),

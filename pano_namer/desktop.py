@@ -467,6 +467,22 @@ def _selection_directory(selection: list[str]) -> Path | None:
     return None
 
 
+def show_splash(app):
+    """Set the window icon and show the loading screen; returns the splash to finish later."""
+    from PySide6.QtGui import QIcon
+    from PySide6.QtWidgets import QSplashScreen
+
+    # Never Path(__file__) here: once frozen this file is the entry script, outside the package.
+    from pano_namer.desktop_splash import asset_path, splash_pixmap
+
+    app.setWindowIcon(QIcon(str(asset_path("pano_pro.ico"))))
+    screen = app.primaryScreen()
+    splash = QSplashScreen(screen, splash_pixmap(asset_path("pano_pro_splash.png"), screen))
+    splash.show()
+    app.processEvents()
+    return splash
+
+
 def main() -> int:
     import atexit
 
@@ -611,8 +627,6 @@ def main() -> int:
         import ctypes
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("InlineGroup.PanoPro")
     from PySide6.QtCore import QSettings
-    from PySide6.QtGui import QIcon, QPixmap
-    from PySide6.QtWidgets import QSplashScreen
     from pano_namer.desktop_window import DesktopWindow
 
     app = QApplication(sys.argv)
@@ -623,13 +637,10 @@ def main() -> int:
             return 0
         QMessageBox.critical(None, "PANO PRO", f"{instance.errorString()}\nLog: {_DESKTOP_LOG_FILE}")
         return 1
-    assets = Path(__file__).parent / "assets"
-    app.setWindowIcon(QIcon(str(assets / "pano_pro.ico")))
-    splash = QSplashScreen(QPixmap(str(assets / "pano_pro.png")))
-    splash.show()
-    app.processEvents()
+    splash = show_splash(app)
     settings = QSettings("Inline Group Inc.", "PANO PRO")
     os.environ.setdefault("PANOPRO_DATA_DIR", str(_APP_DIR / "data"))
+    # Frozen, __file__ is <_MEIPASS>/desktop.py: use the exe's folder, where the installer writes legacy-checkout.txt.
     checkout = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
     try:
         roots = [Path.cwd(), checkout]
@@ -696,15 +707,13 @@ def main() -> int:
     # accepted, so the 360 viewer's "Full Screen" button did nothing in the
     # desktop app (it worked in a plain browser). Accept the request and drive
     # the window in/out of fullscreen to match. toggleOn() is true when entering.
+    # The window remembers the page is in element fullscreen, so leaving by Esc,
+    # F11 or the menu takes the page out of it too. When the user was already in
+    # F11 full screen, the page leaving element fullscreen keeps the window there.
     page.settings().setAttribute(
         QWebEngineSettings.WebAttribute.FullScreenSupportEnabled, True
     )
-
-    def _handle_fullscreen_request(request) -> None:
-        request.accept()
-        window.set_fullscreen(request.toggleOn())
-
-    page.fullScreenRequested.connect(_handle_fullscreen_request)
+    page.fullScreenRequested.connect(window.handle_page_fullscreen_request)
 
     title = f"PANO PRO v{__version__}"
     if render_mode == "software":

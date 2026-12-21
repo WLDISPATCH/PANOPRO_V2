@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="pano-overlays-pending">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -9,8 +9,8 @@
   <link rel="stylesheet" href="/static/vendor/psv/core/index.css">
   <link rel="stylesheet" href="/static/vendor/psv/markers/index.css">
   <link rel="stylesheet" href="/static/vendor/psv/compass/index.css">
-  <link rel="stylesheet" href="/static/styles.css?v=3.0.0">
-  <link rel="stylesheet" href="/static/app-switcher.css?v=3.0.0">
+  <link rel="stylesheet" href="/static/styles.css?v=3.0.1">
+  <link rel="stylesheet" href="/static/app-switcher.css?v=3.0.1">
   <script type="importmap">
   {
     "imports": {
@@ -604,6 +604,15 @@
               </div>
               <div id="smart-settings-status" class="troubleshoot-copy muted">Loading Smart Mode settings.</div>
             </details>
+            <details class="troubleshoot-card settings-collapse">
+              <summary>Pano Overlays</summary>
+              <label class="settings-field settings-field-inline">
+                <input id="pano-overlays-enabled" class="po-switch" type="checkbox" role="switch" checked>
+                <span>Show Pano Overlays</span>
+              </label>
+              <p class="muted settings-hint">Adds the Pano Overlays section to the top bar. Turn off if you only use Pano Pro.</p>
+              <div id="pano-overlays-setting-status" class="troubleshoot-copy muted" role="status"></div>
+            </details>
           </div>
         </div>
 
@@ -699,9 +708,10 @@
 
   <script src="qrc:///qtwebchannel/qwebchannel.js"></script>
   <script src="/static/vendor/leaflet/leaflet.js"></script>
-  <script type="module" src="/static/viewer360.js?v=3.0.0"></script>
+  <script type="module" src="/static/viewer360.js?v=3.0.1"></script>
   <script src="/static/map-date-notice.js"></script>
-  <script src="/static/app.js?v=3.0.0"></script>
-  <script type="module" src="/static/app-switcher.js?v=3.0.0"></script>
+  <script src="/static/app.js?v=3.0.1"></script>
+  <script type="module" src="/static/app-switcher.js?v=3.0.1"></script>
+  <script type="module" src="/static/pano-overlays-setting.js"></script>
 </body>
 </html>

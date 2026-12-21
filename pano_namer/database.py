@@ -664,6 +664,35 @@ def _migrate_photo_altitude_asl(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE photos ADD COLUMN gps_alt_asl REAL")
 
 
+def _migrate_per_area_pending_names(conn: sqlite3.Connection) -> None:
+    """Renumber the names shown for pending panos per (capture date, area).
+
+    Builds before 3.0.1 numbered pending panos across every area on a day
+    (NP_001, NP_002, RMS_003) and stored that in photos.proposed_filename.
+    Nothing recomputes that column until the next import or area change, so
+    recompute it once with the rules export uses. Only proposed_filename and
+    updated_at of pending photos change; no counters or reservations are
+    written and Supabase is not called.
+
+    This runs before the local server listens, so it plans from the database
+    alone: no path is resolved and no folder is listed, and pending panos on
+    an offline share or a removed SD card cannot hold up startup. The next
+    import, area change or rename re-checks the folders. Each project is
+    refreshed in its own savepoint: a project that cannot be planned keeps
+    its old names until its next re-match and never blocks startup.
+    """
+    from pano_namer.services.rename import refresh_proposed_filenames_or_log
+
+    project_ids = [
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT project_id FROM photos WHERE applied = 0 ORDER BY project_id"
+        ).fetchall()
+    ]
+    for project_id in project_ids:
+        refresh_proposed_filenames_or_log(conn, project_id, check_disk=False)
+
+
 MIGRATIONS: tuple[Migration, ...] = (
     ("20260508_0001_area_display_colors", _migrate_area_display_colors),
     ("20260508_0002_rename_run_rollback_columns", _migrate_rename_run_rollback_columns),
@@ -684,6 +713,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     ("20260704_0014_overlay_tiles", _migrate_overlay_tiles),
     ("20260715_0015_overlay_sync_uid", _migrate_overlay_sync_uid),
     ("20261205_0016_photo_altitude_asl", _migrate_photo_altitude_asl),
+    ("20261220_0017_per_area_pending_names", _migrate_per_area_pending_names),
 )
 
 

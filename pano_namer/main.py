@@ -101,8 +101,9 @@ from pano_namer.services import overlay_tiles, shared_naming
 from pano_namer.services.rename import (
     RenamePlanItem,
     apply_rename_plan,
-    plan_renames,
     preview_renames,
+    refresh_proposed_filenames,
+    refresh_proposed_filenames_or_log,
     rollback_rename_results,
 )
 from pano_namer.services.reservations import (
@@ -897,20 +898,7 @@ def refresh_pending_photo_matches(conn: sqlite3.Connection, project_id: int) -> 
             ),
         )
 
-    joined_rows = conn.execute(
-        """
-        SELECT photos.*, areas.name AS area_name
-        FROM photos
-        LEFT JOIN areas ON photos.matched_area_id = areas.id
-        WHERE photos.project_id = ? AND photos.applied = 0
-        """,
-        (project_id,),
-    ).fetchall()
-    for plan in plan_renames([dict(row) for row in joined_rows]):
-        conn.execute(
-            "UPDATE photos SET proposed_filename = ?, updated_at = ? WHERE id = ?",
-            (plan.final_name, utc_now(), plan.photo_id),
-        )
+    refresh_proposed_filenames(conn, project_id)
 
 
 def create_app(config: AppConfig | None = None) -> FastAPI:
@@ -1299,7 +1287,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
         with db.connect() as conn:
             fetch_project(conn, project_id)
             rows = fetch_pending_photo_rows(conn, project_id, payload.photo_ids)
-        return preview_renames([dict(row) for row in rows])
+            return preview_renames([dict(row) for row in rows], conn, project_id)
 
     @app.put(
         "/api/projects/{project_id}/photos/{photo_id}", response_model=PhotoResponse
@@ -1503,6 +1491,9 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         status_code=400,
                         detail="No photos were eligible for filename reservation.",
                     )
+                # Reserved panos show their reserved name and the rest
+                # continue after them, as the next export will number them.
+                refresh_proposed_filenames_or_log(conn, project_id)
                 conn.commit()
             except HTTPException:
                 if conn.in_transaction:
@@ -1548,6 +1539,7 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                 project_id,
                 [result.model_dump() for result in payload.results],
             )
+            refresh_proposed_filenames_or_log(conn, project_id)
             conn.commit()
         summary = {
             "applied": sum(
@@ -1594,10 +1586,15 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                             """,
                             [failed_at, project_id, *reservation_ids],
                         )
+                    # The failed names stay used and the counter stays
+                    # advanced, so show the names the retry will allocate.
+                    refresh_proposed_filenames_or_log(conn, project_id)
                     conn.commit()
-                    raise HTTPException(
-                        status_code=500, detail=f"Rename failed: {exc}"
-                    ) from exc
+                    # Notes name any file that could not be put back.
+                    detail = " ".join(
+                        [f"Rename failed: {exc}", *getattr(exc, "__notes__", [])]
+                    )
+                    raise HTTPException(status_code=500, detail=detail) from exc
 
                 plan_lookup = {plan.photo_id: plan for plan in plans}
                 for result in apply_results:
@@ -1675,6 +1672,11 @@ def create_app(config: AppConfig | None = None) -> FastAPI:
                         """,
                         [run_id, utc_now(), project_id, *reservation_ids],
                     )
+                # Panos left pending (a run on selected panos, or a missing
+                # file) are numbered after the names this run used. The files
+                # are already renamed, so a failed refresh must not undo this
+                # run's records; it is logged instead.
+                refresh_proposed_filenames_or_log(conn, project_id)
                 conn.commit()
                 row = conn.execute(
                     "SELECT * FROM rename_runs WHERE id = ?", (run_id,)
